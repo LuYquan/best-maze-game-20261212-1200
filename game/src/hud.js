@@ -138,6 +138,8 @@ export function drawOilBar(ctx, game, x, cy, w) {
 }
 
 export function objectiveText(game) {
+  if (game.screen === 'victory') return 'Depth cleared — gate open';
+  if (game.screen === 'defeat') return 'The lamp went out';
   const closedDoors = game.maze.doors.filter((d) => !d.open).length;
   const keysWaiting = game.maze.keys.filter((k) => !k.taken).length;
   if (closedDoors > 0 && game.keysHeld === 0 && keysWaiting > 0) return 'Fetch the gold key';

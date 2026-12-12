@@ -105,9 +105,11 @@ export function loadShowcaseState(game, kind, helpers) {
     helpers.setScreen('play');
     return;
   }
-  // Cover: depth 7 mid-run — portal rings, two wraiths and a stone gate all
-  // on the board, dashing toward the key with a wraith alerted behind.
-  helpers.startDepth(6, 'descent');
+  // Cover: depth 6 (Amberworks) mid-run — two keys, two wraiths and a stone
+  // gate on the board, dashing toward the key with a wraith alerted behind.
+  // Amber cover vs purple crystal vs ember victory keeps the four collage
+  // cells colour-distinct.
+  helpers.startDepth(5, 'descent');
   const solution = game.maze.solution;
   // Stand on the solution near the wraith's patrol home so the alerted sentry,
   // the key path band and the exit beacon share the frame.
@@ -152,9 +154,15 @@ export function loadShowcaseState(game, kind, helpers) {
       game.waypoint = { x: key.x, y: key.y };
     }
   }
-  stageCounters(game, 52, 164, 1, 2);
-  game.toast = '12 depths · 4 layers · keys · wraiths · portals — click to path-walk';
-  game.toastUntil = game.time + 999;
+  // Frozen pickup burst beside the dash: motion evidence in a still frame.
+  game.particles = Array.from({ length: 14 }, (_, i) => ({
+    x: stand.x + 0.5 + Math.cos(i * 2.4) * (0.3 + (i % 4) * 0.16),
+    y: stand.y + 0.5 + Math.sin(i * 2.4) * (0.3 + (i % 3) * 0.14),
+    vx: 0, vy: 0, life: 0.9, maxLife: 1.1, size: 0.07, color: '#FFC93C',
+  }));
+  stageCounters(game, 48, 150, 1, 2);
+  game.toast = '';
+  game.toastUntil = 0;
   helpers.setScreen('play');
 }
 

@@ -143,7 +143,7 @@ export function drawDepthSelect(ctx, game) {
   ctx.fillStyle = '#FFD98A';
   ctx.font = `bold 23px ${FONT}`;
   ctx.fillText(`★ ${totalStars(game.progress)}/36 · DEPTHS CLEARED ${depthsCleared(game.progress)}/12`, 50, 148);
-  drawEmberSprite(ctx, 560, 86, 92, game.time, 1, 0.35, false);
+  drawEmberSprite(ctx, 652, 80, 60, game.time, 1, 0.35, false);
 
   // Four layer bands with three nodes each.
   const bandX = 48, bandW = 600, bandY = 182, bandH = 138;
@@ -197,11 +197,11 @@ export function drawDepthSelect(ctx, game) {
       if (!locked) game.buttons.push({ x: cx - 34, y: cy - 34, w: 68, h: 68, action: `level:${level}` });
     }
     if (layer === 3) {
-      drawExitGate(ctx, bandX + bandW - 44, y + 44, 44, game.time);
+      drawExitGate(ctx, bandX + bandW - 30, y + 38, 34, game.time);
       ctx.fillStyle = '#BDF3FF';
-      ctx.font = `bold 14px ${FONT}`;
+      ctx.font = `bold 11px ${FONT}`;
       ctx.textAlign = 'center';
-      ctx.fillText('DEEP GATE', bandX + bandW - 44, y + 82);
+      ctx.fillText('DEEP GATE', bandX + bandW - 30, y + 68);
       ctx.textAlign = 'left';
     }
   }
@@ -278,12 +278,12 @@ export function drawDepthSelect(ctx, game) {
   });
   // Content strip: every system in the game, one glance.
   ctx.fillStyle = 'rgba(255,201,60,0.92)';
-  ctx.font = `bold 19px ${FONT}`;
-  ctx.fillText('KEYS & GATES · FOG WRAITHS · PORTAL RINGS · LAMP OIL · EMBER STARS', cardX + 4, 732);
-  drawButton(ctx, game, 48, 726, 180, 48, '← Title', 'title', { fontSize: 19 });
+  ctx.font = `bold 14.5px ${FONT}`;
+  ctx.fillText('KEYS & GATES · FOG WRAITHS · PORTALS · LAMP OIL · EMBER STARS', cardX + 4, 726);
   ctx.fillStyle = 'rgba(255,240,210,0.55)';
   ctx.font = `15px ${FONT}`;
-  ctx.fillText(`Depth ${selected + 1}: ${LEVELS[selected].cols}×${LEVELS[selected].rows} · ${LEVELS[selected].keys} key${LEVELS[selected].keys === 1 ? '' : 's'} · ${LEVELS[selected].sentries} wraith${LEVELS[selected].sentries === 1 ? '' : 's'}`, 252, 751);
+  ctx.fillText(`Depth ${selected + 1}: ${LEVELS[selected].cols}×${LEVELS[selected].rows} · ${LEVELS[selected].keys} key${LEVELS[selected].keys === 1 ? '' : 's'} · ${LEVELS[selected].sentries} wraith${LEVELS[selected].sentries === 1 ? '' : 's'} · par ${'★'.repeat(2)} pace`, cardX + 4, 756);
+  drawButton(ctx, game, 48, 730, 180, 46, '← Title', 'title', { fontSize: 19 });
 }
 
 export function drawVictoryScreen(ctx, game) {

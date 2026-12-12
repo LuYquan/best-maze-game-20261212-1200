@@ -230,10 +230,10 @@ export function drawFogAndLight(ctx, game, ox, oy, tile) {
       const dist = Math.hypot(x + 0.5 - px, y + 0.5 - py);
       let alpha;
       if (dist <= full + flicker) alpha = 0;
-      else if (dist >= dark) alpha = game.explored[idx(cols, x, y)] ? 0.60 : 0.97;
+      else if (dist >= dark) alpha = game.explored[idx(cols, x, y)] ? 0.42 : 0.93;
       else {
         const t = (dist - full) / (dark - full);
-        alpha = t * (game.explored[idx(cols, x, y)] ? 0.60 : 0.97);
+        alpha = t * (game.explored[idx(cols, x, y)] ? 0.42 : 0.93);
       }
       if (alpha <= 0.01) continue;
       ctx.fillStyle = hexWithAlpha(game.theme.fog, alpha);
@@ -253,15 +253,29 @@ export function drawFogAndLight(ctx, game, ox, oy, tile) {
   const exitDist = Math.hypot(exit.x + 0.5 - px, exit.y + 0.5 - py);
   if (exitDist <= 13) {
     const ex = ox + (exit.x + 0.5) * tile, ey = oy + (exit.y + 0.5) * tile;
-    const strength = Math.max(0.22, 1 - exitDist / 13);
-    const beacon = ctx.createRadialGradient(ex, ey, 0, ex, ey, tile * 2.6);
-    beacon.addColorStop(0, `rgba(127,231,255,${0.75 * strength})`);
-    beacon.addColorStop(0.35, `rgba(127,231,255,${0.32 * strength})`);
+    const strength = Math.max(0.38, 1 - exitDist / 13);
+    const beacon = ctx.createRadialGradient(ex, ey, 0, ex, ey, tile * 3.2);
+    beacon.addColorStop(0, `rgba(127,231,255,${0.80 * strength})`);
+    beacon.addColorStop(0.35, `rgba(127,231,255,${0.36 * strength})`);
     beacon.addColorStop(1, 'rgba(127,231,255,0)');
     ctx.fillStyle = beacon;
     ctx.beginPath();
-    ctx.arc(ex, ey, tile * 2.6, 0, Math.PI * 2);
+    ctx.arc(ex, ey, tile * 3.2, 0, Math.PI * 2);
     ctx.fill();
+    // Light pillar + EXIT label: the marked exit reads even in a thumbnail.
+    const pillar = ctx.createLinearGradient(ex, ey - tile * 2.2, ex, ey);
+    pillar.addColorStop(0, 'rgba(127,231,255,0)');
+    pillar.addColorStop(1, `rgba(127,231,255,${0.55 * strength})`);
+    ctx.fillStyle = pillar;
+    ctx.fillRect(ex - tile * 0.16, ey - tile * 2.2, tile * 0.32, tile * 2.2);
+    ctx.font = `bold ${Math.max(13, tile * 0.42)}px "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(4,20,28,0.85)';
+    ctx.strokeText('EXIT', ex, ey - tile * 1.05);
+    ctx.fillStyle = '#BDF3FF';
+    ctx.fillText('EXIT', ex, ey - tile * 1.05);
     // Bright core so the gate itself reads through fog.
     ctx.fillStyle = `rgba(220,250,255,${0.85 * strength})`;
     ctx.beginPath();
@@ -321,7 +335,7 @@ export function drawMaze(ctx, game) {
   ctx.globalAlpha = 1;
   const blink = player.invincible > 0 && Math.floor(game.time * 14) % 2 === 0;
   if (!blink) {
-    drawEmberSprite(ctx, ox + player.x * tile, oy + player.y * tile, tile * 0.84,
+    drawEmberSprite(ctx, ox + player.x * tile, oy + player.y * tile, tile * 0.96,
       game.time, player.face, player.squash, player.dashTime > 0);
   }
   drawParticles(ctx, game, ox, oy, tile);
