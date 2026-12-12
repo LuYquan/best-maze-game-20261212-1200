@@ -1,8 +1,8 @@
 # EMBERDEEP
 
-![make.fun](https://make.fun/badge/best-maze-game-20261212-1200.svg)
-![rank](https://make.fun/badge/LuYquan/best-maze-game-20261212-1200/rank.svg)
-![reward](https://make.fun/badge/LuYquan/best-maze-game-20261212-1200/reward.svg)
+[![make.fun · best-maze-game-20261212-1200](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+[![rank](https://make.fun/badge/best-maze-game-20261212-1200/LuYquan/best-maze-game-20261212-1200/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+[![reward](https://make.fun/badge/best-maze-game-20261212-1200/LuYquan/best-maze-game-20261212-1200/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 
 **A lantern-lit maze descent with a map that fills as you go.**
 
