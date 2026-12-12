@@ -9,7 +9,7 @@ import { bindKeyboard, bindMouse, bufferedDirection, consumePress, createInput }
 import { createPlayer, dashPlayer, findPath, movePlayer } from './player.js';
 import { patrolSentries } from './sentries.js';
 import { drawBigMap, drawMinimap, MAP_PANEL } from './minimap.js';
-import { drawFooter, drawHintChip, drawHudChips, drawLegend, drawObjective, drawToast } from './hud.js';
+import { drawFooter, drawHintChip, drawHudChips, drawIntroBanner, drawLegend, drawObjective, drawToast } from './hud.js';
 import {
   drawDefeatScreen, drawDepthSelect, drawHowToScreen, drawPauseScreen,
   drawResumeVeil, drawTitleScreen, drawVictoryScreen,
@@ -447,6 +447,7 @@ function draw() {
   drawLegend(ctx, game);
   drawFooter(ctx, game);
   drawToast(ctx, game);
+  drawIntroBanner(ctx, game);
   if (game.screen === 'play' && game.levelIndex === 0 && game.mode === 'descent') {
     if (!game.hintsDone.move) drawHintChip(ctx, game, 'WASD or arrow keys to move');
     else if (!game.hintsDone.dash) drawHintChip(ctx, game, 'Shift to dash — it burns a little oil');

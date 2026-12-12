@@ -20,6 +20,49 @@ function chip(ctx, x, y, w, h) {
   ctx.stroke();
 }
 
+export function drawDepthDots(ctx, game, x, y) {
+  // Twelve depth pips: cleared depths burn gold, the current one rings bright.
+  for (let i = 0; i < 12; i++) {
+    const cx = x + i * 17 + Math.floor(i / 3) * 7;
+    const cleared = game.mode === 'descent' ? i < game.levelIndex : i < (game.progress.unlocked - 1);
+    const current = game.mode === 'descent' && i === game.levelIndex;
+    ctx.beginPath();
+    ctx.arc(cx, y, current ? 5.5 : 4.2, 0, Math.PI * 2);
+    ctx.fillStyle = cleared ? '#FFC93C' : (current ? '#FF7A1A' : 'rgba(255,240,210,0.28)');
+    ctx.fill();
+    if (current) {
+      ctx.strokeStyle = '#FFE9C4';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  }
+}
+
+export function drawIntroBanner(ctx, game) {
+  // Layer identity card for the first seconds of a depth: where you are and
+  // which rule this layer plays by.
+  if (game.screen !== 'play' || game.showcase || game.screenTime > 2.6) return;
+  const alpha = Math.min(1, game.screenTime / 0.3, (2.6 - game.screenTime) / 0.5);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, alpha);
+  const w = 560, x = 448 - w / 2, y = 84;
+  ctx.fillStyle = 'rgba(16,12,10,0.92)';
+  roundRectPath(ctx, x, y, w, 76, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,201,60,0.65)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFB347';
+  ctx.font = 'bold 27px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(game.depthLabel, 448, y + 26);
+  ctx.fillStyle = '#FFE9C4';
+  ctx.font = 'bold 18px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(`${game.theme.rule} — ${game.theme.ruleText}`, 448, y + 55);
+  ctx.restore();
+}
+
 export function drawHudChips(ctx, game) {
   ctx.fillStyle = '#0B0D13';
   ctx.fillRect(0, 0, 1280, 64);
@@ -33,7 +76,8 @@ export function drawHudChips(ctx, game) {
   ctx.fillText('EMBERDEEP', 18, 33);
   ctx.fillStyle = 'rgba(255,240,210,0.88)';
   ctx.font = 'bold 17px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText(game.depthLabel, 196, 33);
+  ctx.fillText(game.depthLabel, 196, 24);
+  drawDepthDots(ctx, game, 200, 50);
   // Timer chip.
   chip(ctx, 520, 10, 150, 44);
   ctx.fillStyle = '#FFF6E8';
@@ -146,7 +190,7 @@ export function drawLegend(ctx, game) {
     ['portal', 'Portal ring: step in to leap'],
   ];
   rows.forEach(([kind, text], i) => {
-    const ry = y + 92 + i * 34;
+    const ry = y + 86 + i * 31;
     const ix = x + 30;
     if (kind === 'key') drawGoldKey(ctx, ix, ry, 26, game.time);
     if (kind === 'ember') drawEmberStar(ctx, ix, ry, 28, game.time);
@@ -157,6 +201,11 @@ export function drawLegend(ctx, game) {
     ctx.font = 'bold 16.5px "Segoe UI", system-ui, sans-serif';
     ctx.fillText(text, x + 58, ry + 1);
   });
+  ctx.fillStyle = '#FFC93C';
+  ctx.font = 'bold 16px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('12 DEPTHS · 4 LAYERS · 3 MODES · 36 ★', x + w / 2, y + h - 17);
+  ctx.textAlign = 'left';
 }
 
 export function drawFooter(ctx, game) {
@@ -166,9 +215,9 @@ export function drawFooter(ctx, game) {
   ctx.fillRect(0, 768, 1280, 1);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(255,240,210,0.88)';
-  ctx.font = 'bold 19px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('12 depths · keys & stone gates · fog wraiths · portal rings · endless descent · daily deep', 18, 785);
+  ctx.fillStyle = 'rgba(255,240,210,0.94)';
+  ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText('12 depths · 4 layers · 3 modes · keys & gates · fog wraiths · portals · endless · daily', 18, 785);
   ctx.fillStyle = 'rgba(255,240,210,0.60)';
   ctx.font = 'bold 15px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'right';

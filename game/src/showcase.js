@@ -23,6 +23,28 @@ function revealAlongSolution(game, fraction, radiusScale) {
   }
 }
 
+function revealDisc(game, cx, cy, radius) {
+  const { cols, rows } = game.maze;
+  for (let y = Math.max(0, cy - radius); y <= Math.min(rows - 1, cy + radius); y++) {
+    for (let x = Math.max(0, cx - radius); x <= Math.min(cols - 1, cx + radius); x++) {
+      if (Math.hypot(x - cx, y - cy) <= radius) game.explored[idx(cols, x, y)] = 1;
+    }
+  }
+}
+
+// Every system on the board gets a lit patch so one frame shows keys, gates,
+// wraiths, portals, flasks and ember stars at their generator positions.
+function revealAllEntities(game) {
+  const m = game.maze;
+  for (const k of m.keys) revealDisc(game, k.x, k.y, 3);
+  for (const d of m.doors) revealDisc(game, d.x, d.y, 3);
+  for (const f of m.flasks) revealDisc(game, f.x, f.y, 3);
+  for (const e of m.embers) revealDisc(game, e.x, e.y, 3);
+  for (const p of m.portals) { revealDisc(game, p.ax, p.ay, 3); revealDisc(game, p.bx, p.by, 3); }
+  for (const s of m.sentries) { revealDisc(game, Math.floor(s.x), Math.floor(s.y), 3); s.seen = true; }
+  revealDisc(game, m.exit.x, m.exit.y, 3);
+}
+
 function stageCounters(game, elapsed, steps, flasksUsed, embersHeld) {
   game.elapsed = elapsed;
   game.steps = steps;
@@ -45,6 +67,8 @@ export function loadShowcaseState(game, kind, helpers) {
     return;
   }
   if (kind === 'victory') {
+    game.progress.unlocked = 12;
+    game.progress.stars = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3];
     helpers.startDepth(11, 'descent');
     game.explored.fill(1);
     const time = Math.round(game.par * 1.08);
@@ -75,14 +99,15 @@ export function loadShowcaseState(game, kind, helpers) {
     game.keysHeld = 1;
     if (game.maze.keys[0]) game.maze.keys[0].taken = true;
     revealAlongSolution(game, 0.72, 0.58);
+    revealAllEntities(game);
     revealExplored(game);
-    for (const sentry of game.maze.sentries) sentry.seen = true;
     stageCounters(game, Math.round(game.par * 0.78), Math.floor(game.maze.solution.length * 1.15), 1, 1);
     helpers.setScreen('play');
     return;
   }
-  // Cover: depth 5 mid-run, dashing toward the key with a wraith alerted behind.
-  helpers.startDepth(4, 'descent');
+  // Cover: depth 7 mid-run — portal rings, two wraiths and a stone gate all
+  // on the board, dashing toward the key with a wraith alerted behind.
+  helpers.startDepth(6, 'descent');
   const solution = game.maze.solution;
   // Stand on the solution near the wraith's patrol home so the alerted sentry,
   // the key path band and the exit beacon share the frame.
@@ -109,7 +134,8 @@ export function loadShowcaseState(game, kind, helpers) {
     life: 0.34 - i * 0.08,
   }));
   game.keysHeld = 0;
-  revealAlongSolution(game, at / solution.length, 0.52);
+  revealAlongSolution(game, at / solution.length, 0.55);
+  revealAllEntities(game);
   revealExplored(game);
   // Alert the nearest wraith and show the click-path band toward the key.
   const sentry = game.maze.sentries[0];
@@ -126,8 +152,8 @@ export function loadShowcaseState(game, kind, helpers) {
       game.waypoint = { x: key.x, y: key.y };
     }
   }
-  stageCounters(game, 47, 148, 1, 2);
-  game.toast = 'Click explored ground to walk a path';
+  stageCounters(game, 52, 164, 1, 2);
+  game.toast = '12 depths · 4 layers · keys · wraiths · portals — click to path-walk';
   game.toastUntil = game.time + 999;
   helpers.setScreen('play');
 }

@@ -59,9 +59,9 @@ export function drawTitleScreen(ctx, game) {
   ctx.fillStyle = 'rgba(255,240,210,0.92)';
   ctx.font = `bold 27px ${FONT}`;
   ctx.fillText('A lantern-lit maze descent with a map that fills as you go', 640, 406);
-  ctx.fillStyle = 'rgba(255,240,210,0.66)';
-  ctx.font = `19px ${FONT}`;
-  ctx.fillText('12 depths · keys & stone gates · fog wraiths · portal rings · endless descent · daily deep', 640, 442);
+  ctx.fillStyle = 'rgba(255,240,210,0.78)';
+  ctx.font = `bold 21px ${FONT}`;
+  ctx.fillText('12 depths · 4 layers · 3 modes · keys & gates · fog wraiths · portal rings · endless · daily', 640, 442);
   drawButton(ctx, game, 490, 486, 300, 62, 'DESCEND', 'descend', { primary: true, fontSize: 27 });
   drawButton(ctx, game, 490, 562, 300, 52, 'How to play', 'howto');
   const stars = totalStars(game.progress);
@@ -138,8 +138,8 @@ export function drawDepthSelect(ctx, game) {
   ctx.font = `bold 64px ${FONT}`;
   ctx.fillText('EMBERDEEP', 48, 62);
   ctx.fillStyle = '#FFE9C4';
-  ctx.font = `bold 30px ${FONT}`;
-  ctx.fillText('12 DEPTHS · 3 MODES', 50, 112);
+  ctx.font = `bold 36px ${FONT}`;
+  ctx.fillText('12 DEPTHS · 4 LAYERS · 3 MODES', 50, 112);
   ctx.fillStyle = '#FFD98A';
   ctx.font = `bold 23px ${FONT}`;
   ctx.fillText(`★ ${totalStars(game.progress)}/36 · DEPTHS CLEARED ${depthsCleared(game.progress)}/12`, 50, 148);
@@ -276,6 +276,10 @@ export function drawDepthSelect(ctx, game) {
     ctx.textAlign = 'left';
     game.buttons.push({ x, y, w, h, action: `modifier:${key}` });
   });
+  // Content strip: every system in the game, one glance.
+  ctx.fillStyle = 'rgba(255,201,60,0.92)';
+  ctx.font = `bold 19px ${FONT}`;
+  ctx.fillText('KEYS & GATES · FOG WRAITHS · PORTAL RINGS · LAMP OIL · EMBER STARS', cardX + 4, 732);
   drawButton(ctx, game, 48, 726, 180, 48, '← Title', 'title', { fontSize: 19 });
   ctx.fillStyle = 'rgba(255,240,210,0.55)';
   ctx.font = `15px ${FONT}`;
@@ -290,7 +294,10 @@ export function drawVictoryScreen(ctx, game) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#BDF3FF';
   ctx.font = `bold 58px ${FONT}`;
-  ctx.fillText(game.mode === 'endless' || game.mode === 'daily' ? 'DEPTH CLEARED' : 'THE DEEP GATE OPENS', 640, 128);
+  ctx.fillText(game.mode === 'endless' || game.mode === 'daily' ? 'DEPTH CLEARED' : 'THE DEEP GATE OPENS', 640, 116);
+  ctx.fillStyle = '#FFD98A';
+  ctx.font = `bold 22px ${FONT}`;
+  ctx.fillText(`${game.depthLabel} · DEPTHS CLEARED ${depthsCleared(game.progress)}/12 · ★ ${totalStars(game.progress)}/36`, 640, 160);
   const result = game.result;
   for (let i = 0; i < 3; i++) {
     const x = 640 + (i - 1) * 168;
