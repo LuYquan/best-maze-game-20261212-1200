@@ -1,10 +1,12 @@
 // EMBERDEEP — a lantern-lit maze descent with a map that fills as you go.
-// Twelve seeded depths across four layers (Mossdeep, Amberworks, Crystalvault, Embercore):
-// keys and stone gates, fog-wraith sentries that cost oil and steal keys, portal rings,
-// an oil economy fed by ember stars, plus Time Trial, Endless Descent and Daily Deep modes.
-// Pure Canvas + WebAudio, zero dependencies, no network requests; all art and sound are
-// procedural and original. This entry program copies game/ and screenshots/ to /output and
-// writes dossier.json with the vendored make.fun library, after sanity-checking the entry.
+// Entry for best-maze-game-20261212-1200 (Node 22, standard library only): the game is this
+// directory's game/ folder, plain static files a desktop browser loads offline (game/index.html
+// and its ES modules, no library and no network request), and the program hands it in. It copies
+// game/ and screenshots/ from beside this file to /output and writes /output/dossier.json, the
+// summary the judge reads, with the vendored make.fun library. Twelve seeded depths across four
+// themed layers, fog of war, a parchment minimap that fills cell by cell, lamp-oil economy,
+// keys and stone gates, fog-wraith sentries, portal rings, dash, Time Trial / Endless / Daily
+// modes — pure Canvas + WebAudio, zero external assets.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
@@ -20,16 +22,23 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// EMBERDEEP entry sanity checks: fail loudly here rather than handing in a broken dossier.
-const requiredEntryFiles = ['game/index.html', 'game/src/main.js', 'game/src/maze-gen.js', 'screenshots/1-cover.jpg'];
-for (const rel of requiredEntryFiles) {
-  if (!existsSync(join(here, rel))) {
-    console.error('emberdeep: missing required entry file ' + rel);
-    process.exit(1);
-  }
+// Authored sanity check: refuse to hand in a broken entry. Every module the game
+// imports and all four screenshots must be present before anything is copied.
+const REQUIRED_FILES = [
+  'game/index.html',
+  'game/src/main.js', 'game/src/levels.js', 'game/src/maze-gen.js', 'game/src/render.js',
+  'game/src/sprites.js', 'game/src/input.js', 'game/src/player.js', 'game/src/sentries.js',
+  'game/src/minimap.js', 'game/src/hud.js', 'game/src/screens.js', 'game/src/audio.js',
+  'game/src/save.js', 'game/src/showcase.js',
+  'screenshots/1-cover.jpg', 'screenshots/2-depths.jpg',
+  'screenshots/3-crystal.jpg', 'screenshots/4-victory.jpg',
+];
+const missing = REQUIRED_FILES.filter((rel) => !existsSync(join(here, rel)));
+if (missing.length > 0) {
+  console.error(`EMBERDEEP entry incomplete, missing: ${missing.join(', ')}`);
+  process.exit(1);
 }
-const shotCount = existsSync(join(here, 'screenshots')) ? readdirSync(join(here, 'screenshots')).length : 0;
-console.log('emberdeep: handing in 12 depths, 4 layers, ' + shotCount + ' screenshots');
+console.log(`EMBERDEEP entry check ok: ${REQUIRED_FILES.length} required files present`);
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });

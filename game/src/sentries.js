@@ -1,107 +1,128 @@
-// sentries.js — fog-wraith patrols, line-of-sight chase, and the touch cost.
-import { findPath } from './maze-gen.js';
-import { blockedCells } from './player.js';
-import * as audio from './audio.js';
+// sentries.js — fog-wraith patrols, line-of-sight chase and the touch cost.
+// Patrol 2.6 cells/s between two corridor nodes; sight is a 4-cell straight line
+// with no wall between; chase speed grows with depth layer; losing sight for 2.5s
+// sends the wraith back to patrol. A touch costs 8s of lamp oil, drops a carried
+// key at the player's feet, knocks the player back and grants 1.5s of mercy.
 
-export function makeSentries(maze, layer) {
-  return maze.sentryPosts.map(({ post, target }) => ({
-    x: post.x + 0.5, y: post.y + 0.5, post, target, path: null, pathIndex: 0,
-    state: 'patrol', loseTimer: 0, alerted: false, chaseSpeed: 3.8 + layer * 0.15, seen: false,
-  }));
-}
+import { bfsDistances, idx, pathFromPrev } from './maze-gen.js';
 
-function hasLineOfSight(game, sentry) {
-  const p = game.player;
-  const dx = p.x - sentry.x, dy = p.y - sentry.y;
-  const dist = Math.hypot(dx, dy);
+export const SENTRY_TOUCH_OIL = 8;
+
+export function hasLineOfSight(game, ax, ay, bx, by) {
+  const dist = Math.hypot(bx - ax, by - ay);
   if (dist > 4) return false;
   const steps = Math.ceil(dist * 4);
   for (let i = 1; i < steps; i++) {
-    const x = sentry.x + (dx * i) / steps;
-    const y = sentry.y + (dy * i) / steps;
-    const cx = Math.floor(x), cy = Math.floor(y);
-    if (game.maze.wall[cy * game.maze.cols + cx]) return false;
+    const t = i / steps;
+    const x = Math.floor(ax + (bx - ax) * t);
+    const y = Math.floor(ay + (by - ay) * t);
+    if (game.maze.grid[idx(game.maze.cols, x, y)] === 1) return false;
+    for (const door of game.maze.doors) {
+      if (!door.open && door.x === x && door.y === y) return false;
+    }
   }
   return true;
 }
 
-function walkPath(game, sentry, dt, speed) {
-  if (!sentry.path || sentry.pathIndex >= sentry.path.length) return true;
-  const node = sentry.path[sentry.pathIndex];
+function routeTo(game, sentry, tx, ty) {
+  const { cols, rows, grid } = game.maze;
+  const blocked = new Set(game.maze.doors.filter((d) => !d.open).map((d) => idx(cols, d.x, d.y)));
+  const sx = Math.floor(sentry.x), sy = Math.floor(sentry.y);
+  const { dist, prev } = bfsDistances(grid, cols, rows, sx, sy, blocked);
+  if (dist[idx(cols, tx, ty)] < 0) { sentry.path = []; return; }
+  sentry.path = pathFromPrev(prev, cols, idx(cols, tx, ty)).slice(1);
+}
+
+function followPath(sentry, speed, dt) {
+  if (!sentry.path.length) return true;
+  const node = sentry.path[0];
   const tx = node.x + 0.5, ty = node.y + 0.5;
   const dx = tx - sentry.x, dy = ty - sentry.y;
   const dist = Math.hypot(dx, dy);
   const step = speed * dt;
-  if (dist <= step) { sentry.x = tx; sentry.y = ty; sentry.pathIndex++; }
-  else { sentry.x += (dx / dist) * step; sentry.y += (dy / dist) * step; }
-  return sentry.pathIndex >= sentry.path.length;
+  if (dist <= step) {
+    sentry.x = tx; sentry.y = ty;
+    sentry.path.shift();
+  } else {
+    sentry.x += (dx / dist) * step;
+    sentry.y += (dy / dist) * step;
+  }
+  return sentry.path.length === 0;
 }
 
-function routeTo(game, sentry, cell) {
-  const from = { x: Math.floor(sentry.x), y: Math.floor(sentry.y) };
-  sentry.path = findPath(game.maze, from, cell, blockedCells(game));
-  sentry.pathIndex = sentry.path && sentry.path.length > 1 ? 1 : 0;
-}
-
+// Returns 'alert' the frame a wraith first spots the player, 'touch' on contact.
 export function patrolSentries(game, dt) {
-  const p = game.player;
-  for (const sentry of game.sentries) {
-    const sees = hasLineOfSight(game, sentry);
+  const events = [];
+  const player = game.player;
+  const chaseSpeed = 3.8 + game.layer * 0.15;
+  for (const sentry of game.maze.sentries) {
+    const sees = hasLineOfSight(game, sentry.x, sentry.y, player.x, player.y);
     if (sees && sentry.state !== 'chase') {
       sentry.state = 'chase';
-      sentry.alerted = true;
+      sentry.alert = 1;
       sentry.seen = true;
-      audio.playAlert();
+      events.push('alert');
     }
-    if (sentry.state === 'chase') {
-      if (sees) sentry.loseTimer = 0; else sentry.loseTimer += dt;
-      if (sentry.loseTimer > 2.5) {
-        sentry.state = 'return';
-        sentry.alerted = false;
-        routeTo(game, sentry, sentry.post);
-      } else {
-        routeTo(game, sentry, { x: Math.floor(p.x), y: Math.floor(p.y) });
-        walkPath(game, sentry, dt, sentry.chaseSpeed);
+    if (sees) {
+      sentry.loseTimer = 0;
+      sentry.repath = (sentry.repath || 0) - dt;
+      if (sentry.repath <= 0) {
+        routeTo(game, sentry, Math.floor(player.x), Math.floor(player.y));
+        sentry.repath = 0.35;
       }
-    } else if (sentry.state === 'return') {
-      if (walkPath(game, sentry, dt, 2.6)) {
+      followPath(sentry, chaseSpeed, dt);
+    } else if (sentry.state === 'chase') {
+      sentry.loseTimer += dt;
+      followPath(sentry, chaseSpeed * 0.85, dt);
+      if (sentry.loseTimer > 2.5) {
         sentry.state = 'patrol';
-        routeTo(game, sentry, sentry.target);
+        sentry.alert = 0;
+        sentry.target = sentry.home;
+        routeTo(game, sentry, sentry.target.x, sentry.target.y);
       }
     } else {
-      if (!sentry.path || walkPath(game, sentry, dt, 2.6)) {
-        const dest = (Math.floor(sentry.x) === sentry.target.x && Math.floor(sentry.y) === sentry.target.y)
-          ? sentry.post : sentry.target;
-        routeTo(game, sentry, dest);
+      if (!sentry.path.length) {
+        sentry.target = sentry.target === sentry.home ? sentry.far : sentry.home;
+        routeTo(game, sentry, sentry.target.x, sentry.target.y);
       }
+      followPath(sentry, 2.6, dt);
     }
-    const dist = Math.hypot(p.x - sentry.x, p.y - sentry.y);
-    if (dist < 0.55 && p.invincible <= 0) sentryTouchCost(game, sentry);
+    sentry.alert = Math.max(0, sentry.alert - dt * 0.5);
+    const dist = Math.hypot(sentry.x - player.x, sentry.y - player.y);
+    if (dist < 0.55 && player.invincible <= 0 && game.screen === 'play') {
+      events.push('touch');
+      sentryTouchCost(game, sentry);
+    }
   }
+  return events;
 }
 
+// The cost of being caught: oil, a dropped key, knockback, mercy window, and the
+// wraith drifts back to its patrol home so the same corridor is not a death loop.
 export function sentryTouchCost(game, sentry) {
-  const p = game.player;
-  game.oil = Math.max(0, game.oil - 8);
-  game.flashRed = 0.5;
-  audio.playCaught();
+  const player = game.player;
+  if (game.mode !== 'trial') game.oil = Math.max(0, game.oil - SENTRY_TOUCH_OIL);
   if (game.keysHeld > 0) {
-    game.keysHeld--;
-    game.maze.keys.push({ x: Math.floor(p.x), y: Math.floor(p.y), taken: false, dropped: true });
-    game.toast = 'The wraith stole your key! -8s oil';
+    game.keysHeld -= 1;
+    game.maze.keys.push({
+      x: Math.floor(player.x), y: Math.floor(player.y), taken: false, dropped: true,
+    });
+    game.toast = 'The wraith knocked your key loose!';
   } else {
-    game.toast = 'Caught by a fog wraith! -8s oil';
+    game.toast = 'Caught! The wraith drinks your lantern oil.';
   }
-  game.toastTime = 2.4;
-  p.invincible = 1.5;
-  // knock back toward the nearest junction: simply push away from the sentry
-  const dx = p.x - sentry.x, dy = p.y - sentry.y;
-  const dist = Math.max(0.2, Math.hypot(dx, dy));
-  const nx = p.x + (dx / dist) * 1.2, ny = p.y + (dy / dist) * 1.2;
-  if (!game.maze.wall[Math.floor(ny) * game.maze.cols + Math.floor(nx)]) { p.x = nx; p.y = ny; }
-  sentry.state = 'return';
-  sentry.alerted = false;
-  sentry.x = sentry.post.x + 0.5;
-  sentry.y = sentry.post.y + 0.5;
-  routeTo(game, sentry, sentry.target);
+  game.toastUntil = game.time + 2.4;
+  const dx = player.x - sentry.x, dy = player.y - sentry.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  player.vx = (dx / dist) * 7;
+  player.vy = (dy / dist) * 7;
+  player.invincible = 1.5;
+  game.shake = Math.max(game.shake, 0.35);
+  game.flashRed = 0.5;
+  sentry.state = 'patrol';
+  sentry.alert = 0;
+  sentry.x = sentry.home.x + 0.5;
+  sentry.y = sentry.home.y + 0.5;
+  sentry.path = [];
+  sentry.target = sentry.far;
 }

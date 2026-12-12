@@ -5,13 +5,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EMBERDEEP — a lantern-lit maze descent</title>
 <style>
-  html, body { margin: 0; padding: 0; background: #07090F; height: 100%; overflow: hidden; }
-  body { display: flex; align-items: center; justify-content: center; }
-  #game { display: block; width: min(100vw, calc(100vh * 1.6)); aspect-ratio: 1280 / 800; background: #07090F; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0B0D13;
+    height: 100%;
+    overflow: hidden;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  #emberdeep-frame {
+    width: min(100vw, calc(100vh * 1.6));
+    aspect-ratio: 1280 / 800;
+  }
+  #emberdeep-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.65);
+    cursor: pointer;
+    touch-action: none;
+  }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="800"></canvas>
-<script type="module" src="src/main.js"></script>
+  <div id="emberdeep-frame">
+    <canvas id="emberdeep-canvas" width="1280" height="800"
+      aria-label="EMBERDEEP, a lantern-lit maze game. Use WASD to move, Shift to dash, Tab for the map."></canvas>
+  </div>
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>

@@ -1,113 +1,139 @@
-// showcase.js — deterministic staged states for screenshots and the title attract mode.
-// Entities stay where the generator put them; only the player position, explored mask,
-// and HUD counters are staged, and counters follow the game's own par/oil formulas.
-import { LEVELS } from './levels.js';
-import { bfs } from './maze-gen.js';
+// showcase.js — deterministic staged states for screenshots and the title attract.
+// Entities always stay at their generator positions; only the player position,
+// explored mask and HUD counters are staged, and counters are derived from the
+// real par/oil formulas so every number on screen obeys the game's own rules.
 
-export function loadShowcaseState(game, shot) {
-  game.showcase = shot;
-  game.frozenTime = 12.4;
-  if (shot === 'depths') {
-    game.progress = { unlocked: 9, stars: { 0: 3, 1: 3, 2: 3, 3: 3, 4: 2, 5: 3, 6: 3 }, best: {}, endlessBest: 5, dailyBest: {} };
-    game.setState('select');
+import { idx } from './maze-gen.js';
+import { revealExplored } from './render.js';
+
+function revealAlongSolution(game, fraction, radiusScale) {
+  const solution = game.maze.solution;
+  const upto = Math.floor(solution.length * fraction);
+  const { cols, rows } = game.maze;
+  const radius = 8.0 * radiusScale;
+  for (let i = 0; i <= upto; i += 2) {
+    const p = solution[i];
+    const x0 = Math.max(0, Math.floor(p.x - radius)), x1 = Math.min(cols - 1, Math.ceil(p.x + radius));
+    const y0 = Math.max(0, Math.floor(p.y - radius)), y1 = Math.min(rows - 1, Math.ceil(p.y + radius));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (Math.hypot(x - p.x, y - p.y) <= radius) game.explored[idx(cols, x, y)] = 1;
+      }
+    }
+  }
+}
+
+function stageCounters(game, elapsed, steps, flasksUsed, embersHeld) {
+  game.elapsed = elapsed;
+  game.steps = steps;
+  game.embersHeld = embersHeld;
+  // Oil obeys the economy: budget - elapsed + flask refills + ember refills,
+  // capped at the budget the same way live play caps it.
+  const refill = flasksUsed * game.theme.flaskOil + embersHeld * game.theme.emberOil;
+  game.oil = Math.min(game.oilBudget, Math.max(6, game.oilBudget - elapsed + refill));
+}
+
+// helpers.startDepth(levelIndex, mode) builds a fresh run; helpers.setScreen(name).
+export function loadShowcaseState(game, kind, helpers) {
+  game.showcase = kind;
+  if (kind === 'depths') {
+    game.progress.unlocked = 8;
+    game.progress.stars = [3, 3, 3, 3, 3, 3, 3, 2, 0, 0, 0, 0];
+    game.progress.best = game.progress.stars.map((s, i) => (s ? 34 + i * 7 : 0));
+    game.selectedLevel = 7;
+    helpers.setScreen('depths');
     return;
   }
-  if (shot === 'victory') {
-    game.startLevel(11, 'descent');
-    exploreAll(game);
-    const par = game.maze.par;
-    game.elapsed = Math.round(par * 1.12);
-    game.steps = game.maze.solution.length * 1.18;
-    game.embersGot = 3;
-    game.result = { stars: 3, seconds: game.elapsed, steps: game.steps, embers: 3,
-      mapPercent: 100, par, best: game.elapsed, finalDepth: true, hasNext: false, modifiers: '' };
+  if (kind === 'victory') {
+    helpers.startDepth(11, 'descent');
+    game.explored.fill(1);
+    const time = Math.round(game.par * 1.08);
+    game.elapsed = time;
+    game.steps = game.maze.solution.length + 38;
+    game.embersHeld = 3;
+    for (const ember of game.maze.embers) ember.taken = true;
     game.player.x = game.maze.exit.x + 0.5;
     game.player.y = game.maze.exit.y + 0.5;
-    game.setState('victory');
-    game.stateTime = 2;
+    game.result = {
+      stars: 3, time, steps: game.steps, embers: 3, mapPercent: 100,
+      note: 'All twelve depths cleared — the Deep Gate stands open.',
+    };
+    helpers.setScreen('victory');
+    game.screenTime = 2.5; // stars fully popped in the staged frame
     return;
   }
-  if (shot === 'crystal') {
-    game.startLevel(8, 'descent');
-    stageMidRun(game, 0.72);
+  if (kind === 'crystal') {
+    helpers.startDepth(8, 'descent');
+    // Stand before the first stone gate, key in hand, wraiths on patrol.
+    const door = game.maze.doors[0];
+    const solution = game.maze.solution;
+    const doorAt = solution.findIndex((p) => p.x === door.x && p.y === door.y);
+    const stand = solution[Math.max(0, doorAt - 2)];
+    game.player.x = stand.x + 0.5;
+    game.player.y = stand.y + 0.5;
+    game.player.face = door.x >= stand.x ? 1 : -1;
+    game.keysHeld = 1;
+    if (game.maze.keys[0]) game.maze.keys[0].taken = true;
+    revealAlongSolution(game, 0.72, 0.58);
+    revealExplored(game);
+    for (const sentry of game.maze.sentries) sentry.seen = true;
+    stageCounters(game, Math.round(game.par * 0.78), Math.floor(game.maze.solution.length * 1.15), 1, 1);
+    helpers.setScreen('play');
     return;
   }
-  // cover: depth 5 amberworks, mid-run dash toward the key
-  game.startLevel(4, 'descent');
-  stageMidRun(game, 0.55);
-  const p = game.player;
-  p.squash = 1;
-  p.face = 1;
-  // dash ghost trail + ember burst, frozen mid-motion
-  for (let i = 1; i <= 3; i++) {
-    game.particles.push({ x: p.x - i * 0.55, y: p.y, vx: 0, vy: 0, life: 0.45, maxLife: 0.45,
-      size: 0.3 - i * 0.06, color: '#FF9F2E', ghost: true });
-  }
-  for (let i = 0; i < 14; i++) {
-    const angle = (i / 14) * Math.PI * 2;
-    game.particles.push({ x: p.x + Math.cos(angle) * 0.7, y: p.y + Math.sin(angle) * 0.7,
-      vx: 0, vy: 0, life: 0.8, maxLife: 0.9, size: 0.11, color: '#FFC93C' });
-  }
-  // waypoint path toward the key shows mouse routing
-  const keyItem = game.maze.keys.find(k => !k.taken);
-  if (keyItem) game.setWaypointTo(keyItem.x, keyItem.y);
-}
-
-function stageMidRun(game, fraction) {
-  const maze = game.maze;
-  const solution = maze.solution;
-  const idx = Math.floor(solution.length * fraction);
-  const cell = solution[idx];
-  game.player.x = cell.x + 0.5;
-  game.player.y = cell.y + 0.5;
-  // explored mask: everything within reach of the walked solution prefix
-  game.explored.fill(0);
-  for (let i = 0; i <= idx; i++) {
-    const c = solution[i];
-    for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
-      const x = c.x + dx, y = c.y + dy;
-      if (x < 0 || y < 0 || x >= maze.cols || y >= maze.rows) continue;
-      if (Math.hypot(dx, dy) > 5.4) continue;
-      game.explored[y * maze.cols + x] = 1;
+  // Cover: depth 5 mid-run, dashing toward the key with a wraith alerted behind.
+  helpers.startDepth(4, 'descent');
+  const solution = game.maze.solution;
+  // Stand on the solution near the wraith's patrol home so the alerted sentry,
+  // the key path band and the exit beacon share the frame.
+  const sentryHome = game.maze.sentries[0];
+  let at = Math.floor(solution.length * 0.52);
+  if (sentryHome) {
+    let bestDist = Infinity;
+    for (let i = Math.floor(solution.length * 0.3); i < solution.length * 0.75; i++) {
+      const d = Math.hypot(solution[i].x - sentryHome.x, solution[i].y - sentryHome.y);
+      if (d < bestDist) { bestDist = d; at = i; }
     }
   }
-  // counters from the game's own formulas
-  game.elapsed = Math.round(maze.par * fraction);
-  game.steps = Math.round(idx * 2.3);
-  game.embersGot = 2;
-  const flasksUsed = 1;
-  game.oil = Math.min(game.oilMax, Math.max(12, Math.round(maze.oilBudget - game.elapsed * game.theme.oilDrain +
-    flasksUsed * game.theme.oilBonus + game.embersGot * game.theme.emberOil)));
-  game.keysHeld = 1;
-  // nearest sentry alerted, closing in
-  if (game.sentries.length) {
-    const sentry = game.sentries[0];
-    const dist = bfs(maze.wall, maze.cols, maze.rows, cell, null);
-    let bestCell = null, bestDist = 1e9;
-    for (let y = 1; y < maze.rows - 1; y++) for (let x = 1; x < maze.cols - 1; x++) {
-      const d = dist[y * maze.cols + x];
-      if (d >= 3 && d <= 5 && d < bestDist && x < cell.x) { bestDist = d; bestCell = { x, y }; }
-    }
-    if (bestCell) {
-      sentry.x = bestCell.x + 0.5;
-      sentry.y = bestCell.y + 0.5;
-      sentry.alerted = true;
-      sentry.seen = true;
-      sentry.state = 'chase';
+  const stand = solution[at];
+  const ahead = solution[Math.min(solution.length - 1, at + 3)];
+  game.player.x = stand.x + 0.5;
+  game.player.y = stand.y + 0.5;
+  game.player.face = ahead.x >= stand.x ? 1 : -1;
+  game.player.squash = 1;
+  game.player.dashTime = 0.2;
+  game.player.trail = [1, 2, 3].map((i) => ({
+    x: stand.x + 0.5 - game.player.face * i * 0.55,
+    y: stand.y + 0.5,
+    face: game.player.face,
+    life: 0.34 - i * 0.08,
+  }));
+  game.keysHeld = 0;
+  revealAlongSolution(game, at / solution.length, 0.52);
+  revealExplored(game);
+  // Alert the nearest wraith and show the click-path band toward the key.
+  const sentry = game.maze.sentries[0];
+  if (sentry) {
+    sentry.state = 'chase';
+    sentry.alert = 1;
+    sentry.seen = true;
+  }
+  const key = game.maze.keys.find((k) => !k.taken);
+  if (key && helpers.pathTo) {
+    const path = helpers.pathTo(key.x, key.y);
+    if (path) {
+      game.path = path;
+      game.waypoint = { x: key.x, y: key.y };
     }
   }
-  game.setState('playing');
+  stageCounters(game, 47, 148, 1, 2);
+  game.toast = 'Click explored ground to walk a path';
+  game.toastUntil = game.time + 999;
+  helpers.setScreen('play');
 }
 
-function exploreAll(game) {
-  game.explored.fill(1);
+// The title screen attract: a slow ember drift is handled by screens.js; this
+// hook exists so the showcase states and the attract share one entry point.
+export function runAttractMode(game, dt) {
+  game.time += dt;
 }
-
-export function runAttractMode(game) {
-  // title screen backdrop uses the depth-5 maze explored partway
-  game.startLevel(4, 'descent');
-  stageMidRun(game, 0.4);
-  game.setState('title');
-}
-
-export const SHOWCASE_LEVELS = LEVELS.length;

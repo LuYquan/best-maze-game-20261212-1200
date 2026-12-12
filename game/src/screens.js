@@ -1,317 +1,396 @@
-// screens.js — title, depth-select cross-section, victory, defeat, pause.
-import { THEMES, levelName } from './levels.js';
-import { roundRect } from './minimap.js';
-import { formatTime } from './hud.js';
-import { drawEmberSprite, drawExitGate } from './sprites.js';
-import { totalStars } from './save.js';
+// screens.js — title, how-to, depth select, victory, defeat and pause screens.
+// The depth select is a vertical abyss cross-section: four layer bands, twelve
+// nodes with stars and locks, the Deep Gate at the bottom, and mode cards plus
+// challenge-modifier chips on the right. Buttons register into game.buttons.
 
-export function button(ctx, game, id, x, y, w, h, label, opts = {}) {
-  const hover = game.mouse && game.mouse.x >= x && game.mouse.x <= x + w && game.mouse.y >= y && game.mouse.y <= y + h;
-  game.buttons.push({ id, x, y, w, h });
-  ctx.save();
-  roundRect(ctx, x, y, w, h, 14);
-  ctx.fillStyle = opts.primary ? (hover ? '#FF9F2E' : '#F5821F') : (hover ? 'rgba(255,217,138,0.22)' : 'rgba(255,217,138,0.1)');
+import { LEVELS, THEMES } from './levels.js';
+import { depthsCleared, totalStars } from './save.js';
+import { drawEmberSprite, drawEmberStar, drawExitGate, drawGoldKey, drawOilFlask, drawPortalRing, drawSentry, roundRectPath } from './sprites.js';
+import { formatTime } from './hud.js';
+
+const FONT = '"Segoe UI", system-ui, sans-serif';
+
+function backdrop(ctx, game) {
+  const grad = ctx.createLinearGradient(0, 0, 0, 800);
+  grad.addColorStop(0, '#101623');
+  grad.addColorStop(0.45, '#171126');
+  grad.addColorStop(1, '#1F1210');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1280, 800);
+  // Drifting embers.
+  for (let i = 0; i < 46; i++) {
+    const seed = i * 137.5;
+    const x = (seed * 7.3) % 1280;
+    const rise = (game.time * (9 + (i % 5) * 3) + seed) % 840;
+    const y = 820 - rise;
+    ctx.globalAlpha = 0.25 + 0.4 * Math.abs(Math.sin(seed + game.time));
+    ctx.fillStyle = i % 4 === 0 ? '#FF9F2E' : '#FFC93C';
+    ctx.beginPath();
+    ctx.arc(x + Math.sin(game.time + seed) * 14, y, 1.6 + (i % 3), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+export function drawButton(ctx, game, x, y, w, h, label, action, options = {}) {
+  const hover = game.mouse.x >= x && game.mouse.x <= x + w && game.mouse.y >= y && game.mouse.y <= y + h;
+  ctx.fillStyle = options.primary ? (hover ? '#FF9A3C' : '#FF7A1A') : (hover ? 'rgba(70,52,30,0.95)' : 'rgba(38,29,20,0.92)');
+  roundRectPath(ctx, x, y, w, h, 14);
   ctx.fill();
-  ctx.strokeStyle = opts.primary ? '#FFD98A' : 'rgba(255,217,138,0.5)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = options.primary ? '#FFD98A' : 'rgba(255,217,138,0.45)';
+  ctx.lineWidth = hover ? 2.4 : 1.4;
   ctx.stroke();
-  ctx.fillStyle = opts.primary ? '#2A1208' : '#FFE3B3';
-  ctx.font = 'bold ' + (opts.font || 24) + 'px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = options.primary ? '#2A1208' : '#FFE9C4';
+  ctx.font = `bold ${options.fontSize || 22}px ${FONT}`;
   ctx.textAlign = 'center';
-  ctx.fillText(label, x + w / 2, y + h / 2 + (opts.font || 24) * 0.36);
-  ctx.restore();
-  return hover;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+  game.buttons.push({ x, y, w, h, action });
 }
 
 export function drawTitleScreen(ctx, game) {
-  const t = game.time;
-  ctx.save();
-  const bg = ctx.createLinearGradient(0, 0, 0, 800);
-  bg.addColorStop(0, '#0A1410');
-  bg.addColorStop(0.45, '#1C1408');
-  bg.addColorStop(0.75, '#170E24');
-  bg.addColorStop(1, '#1F0D08');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 1280, 800);
-  // drifting embers
-  for (let i = 0; i < 46; i++) {
-    const ex = ((i * 173 + t * (14 + (i % 5) * 6)) % 1340) - 30;
-    const ey = 780 - ((i * 97 + t * (22 + (i % 7) * 5)) % 800);
-    ctx.fillStyle = 'rgba(255,' + (140 + (i % 4) * 26) + ',60,' + (0.25 + (i % 3) * 0.2) + ')';
-    ctx.beginPath(); ctx.arc(ex, ey, 2 + (i % 3), 0, Math.PI * 2); ctx.fill();
-  }
-  drawExitGate(ctx, 1052, 430, 92, t);
-  drawEmberSprite(ctx, 300, 452, 74, t, { squash: 0.4, face: 1 });
+  backdrop(ctx, game);
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  drawEmberSprite(ctx, 640, 196, 150, game.time, 1, 0.4, false);
   ctx.fillStyle = '#FFB347';
-  ctx.font = 'bold 104px "Segoe UI", system-ui, sans-serif';
-  ctx.shadowColor = 'rgba(255,122,26,0.65)';
-  ctx.shadowBlur = 34;
-  ctx.fillText('EMBERDEEP', 640, 196);
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = '#FFE3B3';
-  ctx.font = 'bold 27px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('A lantern-lit maze descent — the map fills as you go', 640, 248);
-  ctx.fillStyle = 'rgba(255,240,210,0.78)';
-  ctx.font = '20px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('12 depths · keys & stone gates · fog wraiths · portal rings · endless descent · daily deep', 640, 292);
-  game.buttons = [];
-  button(ctx, game, 'play', 490, 348, 300, 66, '▶  DESCEND', { primary: true, font: 30 });
-  button(ctx, game, 'select', 490, 432, 300, 56, 'Depth Select', { font: 24 });
-  button(ctx, game, 'how', 490, 504, 300, 56, 'How to Play', { font: 24 });
-  ctx.fillStyle = 'rgba(255,240,210,0.65)';
-  ctx.font = 'bold 17px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('WASD / arrows move · Click sets a path · Shift dash · Tab map · M ' + (game.settings.muted ? 'unmute' : 'mute'), 640, 628);
+  ctx.font = `bold 92px ${FONT}`;
+  ctx.fillText('EMBERDEEP', 640, 348);
+  ctx.fillStyle = 'rgba(255,240,210,0.92)';
+  ctx.font = `bold 27px ${FONT}`;
+  ctx.fillText('A lantern-lit maze descent with a map that fills as you go', 640, 406);
+  ctx.fillStyle = 'rgba(255,240,210,0.66)';
+  ctx.font = `19px ${FONT}`;
+  ctx.fillText('12 depths · keys & stone gates · fog wraiths · portal rings · endless descent · daily deep', 640, 442);
+  drawButton(ctx, game, 490, 486, 300, 62, 'DESCEND', 'descend', { primary: true, fontSize: 27 });
+  drawButton(ctx, game, 490, 562, 300, 52, 'How to play', 'howto');
   const stars = totalStars(game.progress);
   if (stars > 0) {
     ctx.fillStyle = '#FFD98A';
-    ctx.font = 'bold 21px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('★ ' + stars + '/36 depths lit', 640, 676);
+    ctx.font = `bold 20px ${FONT}`;
+    ctx.fillText(`★ ${stars}/36 · depths cleared ${depthsCleared(game.progress)}/12`, 640, 656);
   }
-  ctx.restore();
+  ctx.fillStyle = 'rgba(255,240,210,0.5)';
+  ctx.font = `15px ${FONT}`;
+  ctx.fillText('WASD / arrows move · Shift dash · click explored ground to walk a path · Tab map · P pause · M mute', 640, 748);
 }
 
-export function drawHowTo(ctx, game) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(5,6,10,0.92)';
-  ctx.fillRect(0, 0, 1280, 800);
+export function drawHowToScreen(ctx, game) {
+  backdrop(ctx, game);
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillStyle = '#FFB347';
-  ctx.font = 'bold 52px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('HOW TO PLAY', 640, 110);
-  const lines = [
-    'You are an ember sprite with a lantern. Reach the glowing Deep Gate',
-    'before your oil runs out — every second and every dash burns oil.',
-    '',
-    'The parchment map fills cell by cell as you explore. The exit is',
-    'always marked with a cyan diamond; keys, gates and wraiths appear',
-    'once seen. Click any explored cell to walk a dashed path there.',
-    '',
-    'Gold keys open stone gates. Ember stars in dead ends refill oil.',
-    'Fog wraiths patrol the dark: caught means -8s oil and a dropped key.',
-    'Portal rings leap across the maze. Each layer bends the rules.',
-    '',
-    '★★ beat par time · ★★★ gather all 3 embers near par',
+  ctx.font = `bold 52px ${FONT}`;
+  ctx.fillText('How to descend', 640, 92);
+  const rows = [
+    ['sprite', 'You are an ember sprite with a lantern. Fog hides the maze;'],
+    ['', 'everywhere your light has been fills the parchment map.'],
+    ['gate', 'Reach the glowing Deep Gate before your lamp oil runs out.'],
+    ['key', 'Gold keys open stone gates. Embers and flasks refill oil.'],
+    ['sentry', 'Fog wraiths patrol the dark: caught means -8s oil and a dropped key.'],
+    ['portal', 'Portal rings leap across the depth. Dash with Shift, click to path-walk.'],
   ];
-  ctx.fillStyle = '#FFE3B3';
-  ctx.font = '23px "Segoe UI", system-ui, sans-serif';
-  lines.forEach((line, i) => ctx.fillText(line, 640, 186 + i * 36));
-  game.buttons = [];
-  button(ctx, game, 'back-title', 520, 660, 240, 58, 'Back', { primary: true });
-  ctx.restore();
+  rows.forEach(([icon, text], i) => {
+    const y = 178 + i * 62;
+    const ix = 268;
+    if (icon === 'sprite') drawEmberSprite(ctx, ix, y, 54, game.time, 1, 0.3, false);
+    if (icon === 'gate') drawExitGate(ctx, ix, y, 52, game.time);
+    if (icon === 'key') drawGoldKey(ctx, ix, y, 46, game.time);
+    if (icon === 'sentry') drawSentry(ctx, ix, y, 50, game.time, true, 1);
+    if (icon === 'portal') drawPortalRing(ctx, ix, y - 6, 58, game.time);
+    ctx.fillStyle = 'rgba(255,246,232,0.94)';
+    ctx.font = `bold 23px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(text, 330, y);
+  });
+  ctx.textAlign = 'center';
+  drawButton(ctx, game, 490, 596, 300, 58, 'DESCEND', 'descend', { primary: true, fontSize: 25 });
+  drawButton(ctx, game, 490, 668, 300, 50, 'Back', 'title');
 }
 
-const BAND_COLORS = ['#2E5A42', '#7A4A1E', '#53347E', '#7A3520'];
+function drawStarRow(ctx, x, y, earned, size) {
+  for (let i = 0; i < 3; i++) {
+    const sx = x + (i - 1) * size * 1.15;
+    ctx.save();
+    ctx.translate(sx, y);
+    ctx.fillStyle = i < earned ? '#FFC93C' : 'rgba(255,240,210,0.22)';
+    ctx.strokeStyle = i < earned ? '#8A5A10' : 'rgba(255,240,210,0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let p = 0; p < 10; p++) {
+      const r = p % 2 === 0 ? size * 0.5 : size * 0.22;
+      const a = (p / 10) * Math.PI * 2 - Math.PI / 2;
+      const px = Math.cos(a) * r, py = Math.sin(a) * r;
+      if (p === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
 
 export function drawDepthSelect(ctx, game) {
-  ctx.save();
-  ctx.fillStyle = '#0B0D13';
-  ctx.fillRect(0, 0, 1280, 800);
+  backdrop(ctx, game);
+  ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#FFB347';
-  ctx.font = 'bold 64px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('EMBERDEEP', 56, 92);
-  ctx.fillStyle = '#FFE3B3';
-  ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('12 DEPTHS · 3 MODES', 58, 140);
-  const stars = totalStars(game.progress);
-  const cleared = Object.keys(game.progress.stars).length;
+  ctx.font = `bold 64px ${FONT}`;
+  ctx.fillText('EMBERDEEP', 48, 62);
+  ctx.fillStyle = '#FFE9C4';
+  ctx.font = `bold 30px ${FONT}`;
+  ctx.fillText('12 DEPTHS · 3 MODES', 50, 112);
   ctx.fillStyle = '#FFD98A';
-  ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('★ ' + stars + '/36 · DEPTHS CLEARED ' + cleared + '/12', 58, 192);
-  drawEmberSprite(ctx, 700, 118, 44, game.time, { squash: 0.3, face: 1 });
-  game.buttons = [];
-  // depth bands
+  ctx.font = `bold 23px ${FONT}`;
+  ctx.fillText(`★ ${totalStars(game.progress)}/36 · DEPTHS CLEARED ${depthsCleared(game.progress)}/12`, 50, 148);
+  drawEmberSprite(ctx, 560, 86, 92, game.time, 1, 0.35, false);
+
+  // Four layer bands with three nodes each.
+  const bandX = 48, bandW = 600, bandY = 182, bandH = 138;
   for (let layer = 0; layer < 4; layer++) {
-    const by = 224 + layer * 118;
-    roundRect(ctx, 56, by, 760, 104, 16);
-    const grad = ctx.createLinearGradient(56, by, 816, by);
-    grad.addColorStop(0, BAND_COLORS[layer]);
-    grad.addColorStop(1, 'rgba(10,10,14,0.9)');
-    ctx.fillStyle = grad;
+    const theme = THEMES[layer];
+    const y = bandY + layer * bandH;
+    ctx.fillStyle = theme.fog;
+    roundRectPath(ctx, bandX, y, bandW, bandH - 12, 16);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillStyle = theme.wallTop;
+    ctx.globalAlpha = 0.55;
+    roundRectPath(ctx, bandX, y, bandW, bandH - 12, 16);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = theme.wallEdge;
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, bandX, y, bandW, bandH - 12, 16);
     ctx.stroke();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 21px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(['I', 'II', 'III', 'IV'][layer] + ' · ' + THEMES[layer].name, 80, by + 38);
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
-    ctx.font = 'bold 15px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(THEMES[layer].rule.toUpperCase(), 80, by + 62);
-    for (let i = 0; i < 3; i++) {
-      const level = layer * 3 + i;
-      const cx = 430 + i * 128;
-      const cy = by + 50;
-      const unlocked = level < game.progress.unlocked || game.showcase;
-      const levelStars = game.progress.stars[level] || 0;
-      const hover = game.mouse && Math.hypot(game.mouse.x - cx, game.mouse.y - cy) < 40;
-      if (unlocked) game.buttons.push({ id: 'level-' + level, x: cx - 40, y: cy - 40, w: 80, h: 80 });
-      ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2);
-      ctx.fillStyle = unlocked ? (hover ? '#FF9F2E' : '#F5821F') : 'rgba(255,255,255,0.12)';
+    ctx.fillStyle = '#FFF6E8';
+    ctx.font = `bold 21px ${FONT}`;
+    ctx.fillText(`${theme.numeral} · ${theme.name}`, bandX + 20, y + 28);
+    ctx.fillStyle = 'rgba(255,240,210,0.78)';
+    ctx.font = `bold 16px ${FONT}`;
+    ctx.fillText(theme.rule, bandX + 20, y + 54);
+    for (let slot = 0; slot < 3; slot++) {
+      const level = layer * 3 + slot;
+      const cx = bandX + 300 + slot * 118;
+      const cy = y + (bandH - 12) / 2 + 6;
+      const locked = level + 1 > game.progress.unlocked;
+      const selected = game.selectedLevel === level;
+      const hover = Math.hypot(game.mouse.x - cx, game.mouse.y - cy) < 34;
+      ctx.fillStyle = locked ? 'rgba(20,18,24,0.85)' : theme.wall;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 31, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = unlocked ? '#FFD98A' : 'rgba(255,255,255,0.25)';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = selected ? '#FFD98A' : (hover && !locked ? '#FFE9C4' : theme.wallEdge);
+      ctx.lineWidth = selected ? 3.4 : 2;
       ctx.stroke();
       ctx.textAlign = 'center';
-      ctx.fillStyle = unlocked ? '#2A1208' : 'rgba(255,255,255,0.5)';
-      ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText(unlocked ? String(level + 1) : '🔒', cx, cy + 11);
-      ctx.font = 'bold 19px "Segoe UI", system-ui, sans-serif';
-      ctx.fillStyle = '#FFD98A';
-      ctx.fillText('★★★'.slice(0, levelStars) + '☆☆☆'.slice(0, 3 - levelStars), cx, cy + 58);
+      if (locked) {
+        ctx.fillStyle = 'rgba(255,240,210,0.55)';
+        ctx.font = `bold 24px ${FONT}`;
+        ctx.fillText('🔒', cx, cy + 1);
+      } else {
+        ctx.fillStyle = '#FFF6E8';
+        ctx.font = `bold 27px ${FONT}`;
+        ctx.fillText(String(level + 1), cx, cy - 4);
+        drawStarRow(ctx, cx, cy + 20, game.progress.stars[level], 15);
+      }
+      ctx.textAlign = 'left';
+      if (!locked) game.buttons.push({ x: cx - 34, y: cy - 34, w: 68, h: 68, action: `level:${level}` });
+    }
+    if (layer === 3) {
+      drawExitGate(ctx, bandX + bandW - 44, y + 44, 44, game.time);
+      ctx.fillStyle = '#BDF3FF';
+      ctx.font = `bold 14px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('DEEP GATE', bandX + bandW - 44, y + 82);
       ctx.textAlign = 'left';
     }
   }
-  // mode cards
-  const modes = [
-    ['mode-trial', 'TIME TRIAL', 'Race a cleared depth,\noil never runs out'],
-    ['mode-endless', 'ENDLESS DESCENT', 'Procedural depths,\nhow deep can you go?'],
-    ['mode-daily', 'DAILY DEEP', 'One seeded maze\nevery day'],
+
+  // Mode cards on the right.
+  const cardX = 692, cardW = 540;
+  const selected = game.selectedLevel;
+  const best = game.progress.best[selected];
+  const cards = [
+    {
+      action: 'play-descent', primary: true,
+      title: `▶ DESCEND — Depth ${selected + 1}`,
+      sub: best ? `Best ${formatTime(best)} · par counts toward ★★` : 'Lamp oil burning · earn up to ★★★',
+    },
+    {
+      action: 'play-trial',
+      title: '⏱ TIME TRIAL',
+      sub: `Depth ${selected + 1} against the clock · oil never runs out`,
+    },
+    {
+      action: 'play-endless',
+      title: '∞ ENDLESS DESCENT',
+      sub: game.progress.endlessBest
+        ? `Procedural depths · your deepest: ${game.progress.endlessBest}`
+        : 'Procedural depths, deeper and darker',
+    },
+    {
+      action: 'play-daily',
+      title: '☀ DAILY DEEP',
+      sub: 'One seeded depth for today · same maze for everyone',
+    },
   ];
-  modes.forEach(([id, title, body], i) => {
-    const x = 848, y = 224 + i * 118;
-    const hover = game.mouse && game.mouse.x >= x && game.mouse.x <= x + 376 && game.mouse.y >= y && game.mouse.y <= y + 104;
-    game.buttons.push({ id, x, y, w: 376, h: 104 });
-    roundRect(ctx, x, y, 376, 104, 16);
-    ctx.fillStyle = hover ? 'rgba(255,159,46,0.24)' : 'rgba(255,217,138,0.1)';
+  cards.forEach((card, i) => {
+    const y = 182 + i * 108;
+    const hover = game.mouse.x >= cardX && game.mouse.x <= cardX + cardW && game.mouse.y >= y && game.mouse.y <= y + 92;
+    ctx.fillStyle = card.primary ? (hover ? '#FF9A3C' : '#FF7A1A') : (hover ? 'rgba(70,52,30,0.95)' : 'rgba(32,25,18,0.94)');
+    roundRectPath(ctx, cardX, y, cardW, 92, 16);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,217,138,0.55)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = card.primary ? '#FFD98A' : 'rgba(255,217,138,0.45)';
+    ctx.lineWidth = hover ? 2.6 : 1.5;
     ctx.stroke();
-    ctx.fillStyle = '#FFB347';
-    ctx.font = 'bold 27px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(title, x + 24, y + 44);
-    ctx.fillStyle = 'rgba(255,240,210,0.85)';
-    ctx.font = '18px "Segoe UI", system-ui, sans-serif';
-    body.split('\n').forEach((line, li) => ctx.fillText(line, x + 24, y + 74 + li * 24));
+    ctx.fillStyle = card.primary ? '#2A1208' : '#FFE9C4';
+    ctx.font = `bold 29px ${FONT}`;
+    ctx.fillText(card.title, cardX + 28, y + 34);
+    ctx.fillStyle = card.primary ? 'rgba(42,18,8,0.78)' : 'rgba(255,240,210,0.72)';
+    ctx.font = `18px ${FONT}`;
+    ctx.fillText(card.sub, cardX + 28, y + 66);
+    game.buttons.push({ x: cardX, y, w: cardW, h: 92, action: card.action });
   });
-  // challenge modifier chips
-  const chips = [['mod-darkness', 'DARKNESS'], ['mod-haste', 'HASTE']];
-  chips.forEach(([id, label], i) => {
-    const x = 848 + i * 192, y = 584;
-    const active = id === 'mod-darkness' ? game.modifiers.darkness : game.modifiers.haste;
-    game.buttons.push({ id, x, y, w: 184, h: 46 });
-    roundRect(ctx, x, y, 184, 46, 23);
-    ctx.fillStyle = active ? '#B388FF' : 'rgba(255,255,255,0.08)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(179,136,255,0.7)';
-    ctx.stroke();
-    ctx.fillStyle = active ? '#1D1430' : 'rgba(255,240,210,0.8)';
-    ctx.font = 'bold 19px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText((active ? '● ' : '○ ') + label, x + 92, y + 30);
-    ctx.textAlign = 'left';
-  });
-  ctx.fillStyle = 'rgba(255,240,210,0.6)';
-  ctx.font = 'bold 16px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('Challenge modifiers apply to the next run', 848, 662);
-  button(ctx, game, 'back-title', 56, 716, 200, 52, '← Title', { font: 21 });
-  ctx.restore();
-}
 
-export function drawVictory(ctx, game) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(5,10,14,0.72)';
-  ctx.fillRect(0, 0, 1280, 800);
-  const result = game.result;
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#BFF3FF';
-  ctx.font = 'bold 58px "Segoe UI", system-ui, sans-serif';
-  ctx.shadowColor = 'rgba(127,231,255,0.8)';
-  ctx.shadowBlur = 26;
-  ctx.fillText(result.finalDepth ? 'THE DEEP GATE OPENS' : 'DEPTH CLEARED', 640, 168);
-  ctx.shadowBlur = 0;
-  // big stars
-  for (let i = 0; i < 3; i++) {
-    const sx = 640 + (i - 1) * 170;
-    const sy = 300 + (i === 1 ? -26 : 0);
-    const earned = i < result.stars;
-    const pop = Math.min(1, Math.max(0, (game.stateTime - 0.25 - i * 0.28) * 3));
-    drawBigStar(ctx, sx, sy, 72 * (0.6 + pop * 0.4), earned);
-  }
-  ctx.fillStyle = '#FFE3B3';
-  ctx.font = 'bold 27px "Segoe UI", system-ui, sans-serif';
-  const stats = 'Time ' + formatTime(result.seconds) + '   ·   Steps ' + Math.floor(result.steps) +
-    '   ·   Embers ' + result.embers + '/3   ·   Map ' + result.mapPercent + '%';
-  ctx.fillText(stats, 640, 452);
-  ctx.fillStyle = 'rgba(255,240,210,0.75)';
-  ctx.font = '20px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('Par ' + formatTime(result.par) + (result.best ? '   ·   Best ' + formatTime(result.best) : '') +
-    (result.modifiers ? '   ·   ' + result.modifiers : ''), 640, 492);
-  drawEmberSprite(ctx, 640, 580, 40, game.time, { squash: 0.8, face: 1 });
-  game.buttons = [];
-  if (result.hasNext) button(ctx, game, 'next-level', 400, 648, 220, 60, 'Next Depth ▶', { primary: true, font: 24 });
-  button(ctx, game, 'replay', result.hasNext ? 648 : 500, 648, 180, 60, 'Replay', { font: 24 });
-  button(ctx, game, 'to-select', result.hasNext ? 856 : 700, 648, 180, 60, 'Depths', { font: 24 });
-  ctx.restore();
-}
-
-function drawBigStar(ctx, x, y, size, earned) {
-  ctx.save();
-  ctx.translate(x, y);
-  if (earned) {
-    const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, size * 1.9);
-    glow.addColorStop(0, 'rgba(255,201,60,0.55)');
-    glow.addColorStop(1, 'rgba(255,201,60,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(0, 0, size * 1.9, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const angle = -Math.PI / 2 + (i / 10) * Math.PI * 2;
-    const r = i % 2 === 0 ? size : size * 0.45;
-    const px = Math.cos(angle) * r, py = Math.sin(angle) * r;
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  ctx.fillStyle = earned ? '#FFC93C' : 'rgba(255,255,255,0.14)';
-  ctx.fill();
-  ctx.strokeStyle = earned ? '#B97E00' : 'rgba(255,255,255,0.3)';
-  ctx.lineWidth = 4;
-  ctx.stroke();
-  ctx.restore();
-}
-
-export function drawDefeat(ctx, game) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(8,4,6,0.8)';
-  ctx.fillRect(0, 0, 1280, 800);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#FF8A80';
-  ctx.font = 'bold 58px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('THE LANTERN DIES', 640, 240);
-  ctx.fillStyle = '#FFE3B3';
-  ctx.font = '24px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText(game.result && game.result.reason ? game.result.reason : 'Out of oil in the dark.', 640, 300);
-  ctx.fillStyle = 'rgba(255,240,210,0.75)';
-  ctx.font = '21px "Segoe UI", system-ui, sans-serif';
-  if (game.result) {
-    ctx.fillText('Survived ' + formatTime(game.result.seconds) + ' · Steps ' + Math.floor(game.result.steps) +
-      ' · Map ' + game.result.mapPercent + '% explored', 640, 348);
-  }
-  drawEmberSprite(ctx, 640, 470, 42, game.time, { squash: 0, face: 1 });
-  game.buttons = [];
-  button(ctx, game, 'replay', 460, 580, 220, 62, 'Try Again', { primary: true, font: 26 });
-  button(ctx, game, 'to-select', 712, 580, 220, 62, 'Depths', { font: 26 });
-  ctx.restore();
-}
-
-export function drawPause(ctx, game) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(5,6,10,0.78)';
-  ctx.fillRect(0, 0, 1280, 800);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#FFB347';
-  ctx.font = 'bold 56px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('PAUSED', 640, 220);
+  // Challenge modifier chips.
   ctx.fillStyle = 'rgba(255,240,210,0.8)';
-  ctx.font = '21px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText(levelName(game.levelIndex) + ' · ' + game.theme.rule + ': ' + game.theme.ruleText, 640, 268);
-  game.buttons = [];
-  button(ctx, game, 'resume', 500, 330, 280, 60, 'Resume', { primary: true });
-  button(ctx, game, 'replay', 500, 408, 280, 56, 'Restart Depth', {});
-  button(ctx, game, 'toggle-mute', 500, 480, 280, 56, game.settings.muted ? 'Sound: Off' : 'Sound: On', {});
-  button(ctx, game, 'toggle-motion', 500, 552, 280, 56, game.settings.reduceMotion ? 'Motion: Reduced' : 'Motion: Full', {});
-  button(ctx, game, 'to-select', 500, 624, 280, 56, 'Quit to Depths', {});
-  ctx.restore();
+  ctx.font = `bold 17px ${FONT}`;
+  ctx.fillText('CHALLENGE', cardX + 4, 632);
+  const chips = [
+    ['darkness', '🌑 DARKNESS · half light'],
+    ['haste', '🔥 HASTE · oil ×0.7'],
+  ];
+  chips.forEach(([key, label], i) => {
+    const x = cardX + i * 272, y = 652, w = 260, h = 46;
+    const on = game.modifiers[key];
+    ctx.fillStyle = on ? '#FFC93C' : 'rgba(32,25,18,0.94)';
+    roundRectPath(ctx, x, y, w, h, 23);
+    ctx.fill();
+    ctx.strokeStyle = on ? '#FFE9C4' : 'rgba(255,217,138,0.45)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = on ? '#2A1208' : '#FFE9C4';
+    ctx.font = `bold 18px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+    ctx.textAlign = 'left';
+    game.buttons.push({ x, y, w, h, action: `modifier:${key}` });
+  });
+  drawButton(ctx, game, 48, 726, 180, 48, '← Title', 'title', { fontSize: 19 });
+  ctx.fillStyle = 'rgba(255,240,210,0.55)';
+  ctx.font = `15px ${FONT}`;
+  ctx.fillText(`Depth ${selected + 1}: ${LEVELS[selected].cols}×${LEVELS[selected].rows} · ${LEVELS[selected].keys} key${LEVELS[selected].keys === 1 ? '' : 's'} · ${LEVELS[selected].sentries} wraith${LEVELS[selected].sentries === 1 ? '' : 's'}`, 252, 751);
+}
+
+export function drawVictoryScreen(ctx, game) {
+  // The fully lit depth behind, darkened, then the celebration.
+  ctx.fillStyle = 'rgba(8,6,12,0.72)';
+  ctx.fillRect(0, 0, 1280, 800);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#BDF3FF';
+  ctx.font = `bold 58px ${FONT}`;
+  ctx.fillText(game.mode === 'endless' || game.mode === 'daily' ? 'DEPTH CLEARED' : 'THE DEEP GATE OPENS', 640, 128);
+  const result = game.result;
+  for (let i = 0; i < 3; i++) {
+    const x = 640 + (i - 1) * 168;
+    const earned = i < result.stars;
+    const pop = game.settings.reducedMotion ? 1 : Math.min(1, Math.max(0, (game.screenTime - 0.25 - i * 0.3) * 3));
+    const size = 128 * (0.4 + 0.6 * pop);
+    ctx.save();
+    ctx.translate(x, 268);
+    ctx.rotate((1 - pop) * 0.6);
+    ctx.fillStyle = earned ? '#FFC93C' : 'rgba(255,240,210,0.18)';
+    ctx.strokeStyle = earned ? '#8A5A10' : 'rgba(255,240,210,0.35)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let p = 0; p < 10; p++) {
+      const r = p % 2 === 0 ? size * 0.5 : size * 0.22;
+      const a = (p / 10) * Math.PI * 2 - Math.PI / 2;
+      const px = Math.cos(a) * r, py = Math.sin(a) * r;
+      if (p === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  drawEmberSprite(ctx, 640, 430, 104, game.time, 1, 0.5, false);
+  const stats = [
+    ['TIME', formatTime(result.time)],
+    ['STEPS', String(result.steps)],
+    ['EMBERS', `${result.embers}/3`],
+    ['MAP', `${result.mapPercent}%`],
+  ];
+  stats.forEach(([label, value], i) => {
+    const x = 340 + i * 160;
+    ctx.fillStyle = 'rgba(22,17,12,0.92)';
+    roundRectPath(ctx, x - 70, 508, 140, 84, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,217,138,0.4)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,240,210,0.62)';
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillText(label, x, 532);
+    ctx.fillStyle = '#FFF6E8';
+    ctx.font = `bold 32px ${FONT}`;
+    ctx.fillText(value, x, 564);
+  });
+  if (result.note) {
+    ctx.fillStyle = '#FFD98A';
+    ctx.font = `bold 20px ${FONT}`;
+    ctx.fillText(result.note, 640, 624);
+  }
+  const nextLabel = game.mode === 'endless' ? 'DEEPER ↓' : (game.levelIndex < 11 && game.mode === 'descent' ? 'NEXT DEPTH →' : 'PLAY AGAIN');
+  drawButton(ctx, game, 400, 656, 220, 58, nextLabel, 'next', { primary: true, fontSize: 21 });
+  drawButton(ctx, game, 644, 656, 220, 58, 'Depths', 'depths', { fontSize: 21 });
+}
+
+export function drawDefeatScreen(ctx, game) {
+  ctx.fillStyle = 'rgba(5,4,8,0.84)';
+  ctx.fillRect(0, 0, 1280, 800);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  drawEmberSprite(ctx, 640, 250, 110, game.time, 1, 0, false);
+  ctx.fillStyle = '#FF8A5C';
+  ctx.font = `bold 56px ${FONT}`;
+  ctx.fillText('THE LANTERN GOES OUT', 640, 386);
+  ctx.fillStyle = 'rgba(255,240,210,0.85)';
+  ctx.font = `22px ${FONT}`;
+  ctx.fillText(`You mapped ${game.result.mapPercent}% of ${game.depthLabel} in ${formatTime(game.result.time)}`, 640, 442);
+  ctx.fillStyle = 'rgba(255,240,210,0.62)';
+  ctx.font = `19px ${FONT}`;
+  ctx.fillText('Ember stars and oil flasks refill the lantern. Dash sparingly in the Heat.', 640, 480);
+  drawButton(ctx, game, 400, 540, 220, 58, 'TRY AGAIN', 'retry', { primary: true, fontSize: 22 });
+  drawButton(ctx, game, 644, 540, 220, 58, 'Depths', 'depths', { fontSize: 21 });
+}
+
+export function drawPauseScreen(ctx, game) {
+  ctx.fillStyle = 'rgba(6,5,10,0.78)';
+  ctx.fillRect(0, 0, 1280, 800);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFB347';
+  ctx.font = `bold 54px ${FONT}`;
+  ctx.fillText('Paused', 640, 210);
+  ctx.fillStyle = 'rgba(255,240,210,0.8)';
+  ctx.font = `20px ${FONT}`;
+  ctx.fillText(game.depthLabel, 640, 262);
+  drawButton(ctx, game, 490, 310, 300, 58, 'Resume', 'resume', { primary: true, fontSize: 24 });
+  drawButton(ctx, game, 490, 382, 300, 52, 'Restart depth', 'retry');
+  drawButton(ctx, game, 490, 448, 300, 52, game.settings.muted ? 'Sound: off (M)' : 'Sound: on (M)', 'mute');
+  drawButton(ctx, game, 490, 514, 300, 52, game.settings.reducedMotion ? 'Reduced motion: on' : 'Reduced motion: off', 'motion');
+  drawButton(ctx, game, 490, 580, 300, 52, 'Abandon to depths', 'depths');
+}
+
+export function drawResumeVeil(ctx, game) {
+  ctx.fillStyle = 'rgba(6,5,10,0.72)';
+  ctx.fillRect(0, 0, 1280, 800);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  drawEmberSprite(ctx, 640, 330, 96, game.time, 1, 0.3, false);
+  ctx.fillStyle = '#FFE9C4';
+  ctx.font = `bold 34px ${FONT}`;
+  ctx.fillText('Click to resume', 640, 448);
 }

@@ -1,109 +1,146 @@
-// player.js — movement physics, dashing, collision, and click-to-path waypoint walking.
-import { bufferedDirection } from './input.js';
-import { findPath, cellKey } from './maze-gen.js';
-import * as audio from './audio.js';
+// player.js — movement physics, dash, collision and click-to-walk pathfinding.
+// Speed 5.4 cells/s with fast acceleration lerp, corner assist that snaps the
+// player to corridor centres, grid AABB collision with wall sliding, and a dash
+// (x1.9 for 0.28s, 1.2s cooldown, small oil cost) that never tunnels: at top
+// speed a frame moves 0.17 cells, less than the 0.32 collision radius.
+
+import { bfsDistances, idx, pathFromPrev } from './maze-gen.js';
 
 export const PLAYER_SPEED = 5.4;
 export const PLAYER_RADIUS = 0.32;
 
-export function makePlayer(start) {
-  return { x: start.x + 0.5, y: start.y + 0.5, vx: 0, vy: 0, face: 1,
-    dashTime: 0, dashCooldown: 0, invincible: 0, stepAcc: 0, squash: 0, waypoint: null, path: null };
+export function createPlayer(start) {
+  return {
+    x: start.x + 0.5, y: start.y + 0.5,
+    vx: 0, vy: 0, face: 1, squash: 0,
+    dashTime: 0, dashCooldown: 0, dashDir: { dx: 1, dy: 0 },
+    invincible: 0, stepAcc: 0, trail: [],
+  };
 }
 
-export function blockedCells(game) {
-  const blocked = new Set();
-  for (const door of game.maze.doors) if (!door.open) blocked.add(cellKey(door.x, door.y));
-  return blocked;
+export function tileAt(game, x, y) {
+  const tx = Math.floor(x), ty = Math.floor(y);
+  if (tx < 0 || ty < 0 || tx >= game.maze.cols || ty >= game.maze.rows) return 1;
+  return game.maze.grid[idx(game.maze.cols, tx, ty)];
 }
 
-function solidAt(game, cx, cy) {
-  const maze = game.maze;
-  if (cx < 0 || cy < 0 || cx >= maze.cols || cy >= maze.rows) return true;
-  if (maze.wall[cy * maze.cols + cx]) return true;
-  for (const door of maze.doors) if (!door.open && door.x === cx && door.y === cy) return true;
+export function isSolid(game, x, y) {
+  const tx = Math.floor(x), ty = Math.floor(y);
+  if (tileAt(game, x, y) === 1) return true;
+  for (const door of game.maze.doors) {
+    if (!door.open && door.x === tx && door.y === ty) return true;
+  }
   return false;
 }
 
 function collides(game, x, y) {
   const r = PLAYER_RADIUS;
-  return solidAt(game, Math.floor(x - r), Math.floor(y - r)) ||
-    solidAt(game, Math.floor(x + r), Math.floor(y - r)) ||
-    solidAt(game, Math.floor(x - r), Math.floor(y + r)) ||
-    solidAt(game, Math.floor(x + r), Math.floor(y + r));
+  return isSolid(game, x - r, y - r) || isSolid(game, x + r, y - r) ||
+         isSolid(game, x - r, y + r) || isSolid(game, x + r, y + r);
 }
 
-export function movePlayer(game, dt) {
-  const p = game.player;
-  const theme = game.theme;
-  p.dashCooldown = Math.max(0, p.dashCooldown - dt);
-  p.invincible = Math.max(0, p.invincible - dt);
-  let dir = bufferedDirection(game);
-  if (dir) { p.path = null; p.waypoint = null; }
-  if (!dir && p.path && p.path.length) dir = followPath(game);
-  if (game.input.dashQueued) {
-    game.input.dashQueued = false;
-    if (p.dashCooldown <= 0 && game.state === 'playing') dashPlayer(game);
+// BFS path over explored floor for click-to-walk; closed gates block unless the
+// player carries a key, in which case walking into the gate opens it.
+export function findPath(game, fromX, fromY, toX, toY) {
+  const { cols, rows, grid } = game.maze;
+  const blocked = new Set();
+  for (const door of game.maze.doors) {
+    if (!door.open && game.keysHeld === 0) blocked.add(idx(cols, door.x, door.y));
   }
-  const dashing = p.dashTime > 0;
-  p.dashTime = Math.max(0, p.dashTime - dt);
-  const speed = PLAYER_SPEED * (dashing ? 1.9 : 1);
-  const targetVx = dir ? dir[0] * speed : 0;
-  const targetVy = dir ? dir[1] * speed : 0;
-  const blend = Math.min(1, dt * 18);
-  p.vx += (targetVx - p.vx) * blend;
-  p.vy += (targetVy - p.vy) * blend;
-  if (dir && dir[0]) p.face = dir[0];
-  // corner assist: drift toward corridor centre when turning
-  if (dir && dir[0] && !dir[1]) p.y += (Math.floor(p.y) + 0.5 - p.y) * Math.min(1, dt * 10);
-  if (dir && dir[1] && !dir[0]) p.x += (Math.floor(p.x) + 0.5 - p.x) * Math.min(1, dt * 10);
-  const nx = p.x + p.vx * dt;
-  if (!collides(game, nx, p.y)) { game.steps += Math.abs(nx - p.x); p.x = nx; } else p.vx = 0;
-  const ny = p.y + p.vy * dt;
-  if (!collides(game, p.x, ny)) { game.steps += Math.abs(ny - p.y); p.y = ny; } else p.vy = 0;
-  p.squash = Math.min(1, Math.hypot(p.vx, p.vy) / PLAYER_SPEED);
-  p.stepAcc += Math.hypot(p.vx, p.vy) * dt;
-  if (p.stepAcc > 1.5) { p.stepAcc = 0; audio.playStep(); }
-  if (dashing && !game.settings.reduceMotion) spawnTrail(game);
-  void theme;
+  const { dist, prev } = bfsDistances(grid, cols, rows, fromX, fromY, blocked);
+  if (dist[idx(cols, toX, toY)] < 0) return null;
+  return pathFromPrev(prev, cols, idx(cols, toX, toY));
 }
 
-export function dashPlayer(game) {
-  const p = game.player;
-  p.dashTime = 0.28;
-  p.dashCooldown = 1.2;
-  if (game.mode !== 'trial') game.oil = Math.max(0, game.oil - game.theme.dashOil);
-  audio.playDash();
+export function dashPlayer(game, dir) {
+  const player = game.player;
+  if (player.dashCooldown > 0 || player.dashTime > 0) return false;
+  const facing = dir || { dx: player.face, dy: 0 };
+  player.dashDir = { dx: facing.dx, dy: facing.dy };
+  player.dashTime = 0.28;
+  player.dashCooldown = 1.2;
+  game.path = null;
+  game.waypoint = null;
+  return true;
 }
 
-function followPath(game) {
-  const p = game.player;
-  while (p.path.length) {
-    const node = p.path[0];
+// Advance the player one frame. want = desired direction or null; returns events
+// ({stepped}) so main can play sounds and count steps without owning physics.
+export function movePlayer(game, want, dt) {
+  const player = game.player;
+  const events = { stepped: false, dashed: false };
+  player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+  player.invincible = Math.max(0, player.invincible - dt);
+
+  let dir = want;
+  // Click-to-walk: follow the path band until a direction key overrides it.
+  if (!dir && game.path && game.path.length) {
+    const node = game.path[0];
     const tx = node.x + 0.5, ty = node.y + 0.5;
-    const dx = tx - p.x, dy = ty - p.y;
-    if (Math.abs(dx) < 0.08 && Math.abs(dy) < 0.08) { p.path.shift(); continue; }
-    return Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+    const dx = tx - player.x, dy = ty - player.y;
+    if (Math.hypot(dx, dy) < 0.12) {
+      game.path.shift();
+      if (!game.path.length) game.waypoint = null;
+    } else if (Math.abs(dx) > Math.abs(dy)) {
+      dir = { dx: Math.sign(dx), dy: 0 };
+    } else {
+      dir = { dx: 0, dy: Math.sign(dy) };
+    }
   }
-  p.waypoint = null;
-  return null;
-}
+  if (want) { game.path = null; game.waypoint = null; }
 
-export function setWaypoint(game, cellX, cellY) {
-  const p = game.player;
-  const from = { x: Math.floor(p.x), y: Math.floor(p.y) };
-  const path = findPath(game.maze, from, { x: cellX, y: cellY }, blockedCells(game));
-  if (path && path.length > 1) {
-    p.path = path.slice(1);
-    p.waypoint = { x: cellX, y: cellY };
-    return true;
+  const dashing = player.dashTime > 0;
+  if (dashing) {
+    player.dashTime -= dt;
+    dir = player.dashDir;
+    events.dashed = true;
   }
-  return false;
-}
 
-function spawnTrail(game) {
-  const p = game.player;
-  game.particles.push({ x: p.x, y: p.y, vx: -p.vx * 0.12, vy: -p.vy * 0.12 - 0.4,
-    life: 0.45, maxLife: 0.45, size: 0.16, color: '#FF9F2E', ghost: true, face: p.face });
-  if (game.particles.length > 220) game.particles.splice(0, game.particles.length - 220);
+  const speed = PLAYER_SPEED * (dashing ? 1.9 : 1);
+  const targetVx = dir ? dir.dx * speed : 0;
+  const targetVy = dir ? dir.dy * speed : 0;
+  const blend = Math.min(1, 18 * dt);
+  player.vx += (targetVx - player.vx) * blend;
+  player.vy += (targetVy - player.vy) * blend;
+  if (dir && dir.dx !== 0) player.face = dir.dx;
+
+  // Corner assist: when moving along one axis, ease toward the corridor centre
+  // on the other axis so turns never snag on wall corners.
+  if (dir && dir.dx !== 0 && dir.dy === 0) {
+    const centre = Math.floor(player.y) + 0.5;
+    const offset = centre - player.y;
+    if (Math.abs(offset) <= 0.35 && !collides(game, player.x, player.y + offset * Math.min(1, 10 * dt))) {
+      player.y += offset * Math.min(1, 10 * dt);
+    }
+  }
+  if (dir && dir.dy !== 0 && dir.dx === 0) {
+    const centre = Math.floor(player.x) + 0.5;
+    const offset = centre - player.x;
+    if (Math.abs(offset) <= 0.35 && !collides(game, player.x + offset * Math.min(1, 10 * dt), player.y)) {
+      player.x += offset * Math.min(1, 10 * dt);
+    }
+  }
+
+  const beforeX = player.x, beforeY = player.y;
+  const nextX = player.x + player.vx * dt;
+  if (!collides(game, nextX, player.y)) player.x = nextX; else player.vx = 0;
+  const nextY = player.y + player.vy * dt;
+  if (!collides(game, player.x, nextY)) player.y = nextY; else player.vy = 0;
+
+  const moved = Math.hypot(player.x - beforeX, player.y - beforeY);
+  player.stepAcc += moved;
+  if (player.stepAcc >= 1) {
+    player.stepAcc -= 1;
+    game.steps += 1;
+    events.stepped = true;
+  }
+  const moving = Math.hypot(player.vx, player.vy) > 0.4;
+  player.squash += ((moving ? 1 : 0) - player.squash) * Math.min(1, 12 * dt);
+  if (dashing || moving) {
+    player.trail.push({ x: player.x, y: player.y, face: player.face, life: dashing ? 0.34 : 0.16 });
+    if (player.trail.length > 14) player.trail.shift();
+  }
+  for (const ghost of player.trail) ghost.life -= dt;
+  player.trail = player.trail.filter((ghost) => ghost.life > 0);
+  return events;
 }

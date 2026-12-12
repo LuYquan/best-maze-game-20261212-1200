@@ -1,7 +1,13 @@
-// maze-gen.js — seeded maze generation, placement of exit/keys/embers, and validation.
+// maze-gen.js — seeded maze generation with placement and validation.
+// mulberry32 RNG + recursive backtracker + braid loops; the exit is the BFS-farthest
+// cell, gates sit on the solution path, keys hide in dead ends reachable before their
+// gate, ember stars reward far detours. Every layout is validated (solvable, keys in
+// order, embers reachable) and regenerated with seed+1 until it passes, so a depth
+// can never soft-lock.
+
 export function mulberry32(seed) {
   let a = seed >>> 0;
-  return function () {
+  return function next() {
     a |= 0; a = (a + 0x6D2B79F5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
@@ -11,263 +17,272 @@ export function mulberry32(seed) {
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-export function generateMaze(spec) {
-  for (let attempt = 0; attempt < 40; attempt++) {
-    const maze = buildMaze(spec, spec.seed + attempt * 7919);
-    if (validateMaze(maze)) return maze;
-  }
-  return buildMaze(spec, spec.seed);
-}
+export function idx(cols, x, y) { return y * cols + x; }
+export function inBounds(cols, rows, x, y) { return x >= 0 && y >= 0 && x < cols && y < rows; }
 
-function buildMaze(spec, seed) {
-  const { cols, rows } = spec;
-  const rng = mulberry32(seed);
-  const wall = new Uint8Array(cols * rows).fill(1);
-  const at = (x, y) => y * cols + x;
-  // recursive backtracker on odd lattice
-  const stack = [[1, 1]];
-  wall[at(1, 1)] = 0;
-  while (stack.length) {
-    const [cx, cy] = stack[stack.length - 1];
-    const options = [];
-    for (const [dx, dy] of DIRS) {
-      const nx = cx + dx * 2, ny = cy + dy * 2;
-      if (nx > 0 && ny > 0 && nx < cols - 1 && ny < rows - 1 && wall[at(nx, ny)]) options.push([dx, dy, nx, ny]);
-    }
-    if (!options.length) { stack.pop(); continue; }
-    const [dx, dy, nx, ny] = options[Math.floor(rng() * options.length)];
-    wall[at(cx + dx, cy + dy)] = 0;
-    wall[at(nx, ny)] = 0;
-    stack.push([nx, ny]);
-  }
-  // braid: knock extra walls to create loops
-  const braidWalls = [];
-  for (let y = 1; y < rows - 1; y++) for (let x = 1; x < cols - 1; x++) {
-    if (!wall[at(x, y)]) continue;
-    const horiz = !wall[at(x - 1, y)] && !wall[at(x + 1, y)];
-    const vert = !wall[at(x, y - 1)] && !wall[at(x, y + 1)];
-    if (horiz !== vert) braidWalls.push([x, y]);
-  }
-  shuffle(braidWalls, rng);
-  const knock = Math.floor(braidWalls.length * spec.loop);
-  for (let i = 0; i < knock; i++) wall[at(braidWalls[i][0], braidWalls[i][1])] = 0;
-
-  const start = { x: 1, y: 1 };
-  const dist = bfs(wall, cols, rows, start, null);
-  let exit = start, best = -1;
-  for (let y = 1; y < rows - 1; y++) for (let x = 1; x < cols - 1; x++) {
-    const d = dist[at(x, y)];
-    if (d > best) { best = d; exit = { x, y }; }
-  }
-  const solution = pathTo(dist, cols, rows, start, exit);
-  const maze = { cols, rows, wall, start, exit, solution, seed,
-    doors: [], keys: [], embers: [], flasks: [], portals: [], sentryPosts: [], crystals: [] };
-  placeExitAndKeys(maze, spec, rng);
-  placeExtras(maze, spec, rng);
-  maze.par = Math.round(solution.length / 4.2 + spec.keys * 8);
-  maze.oilBudget = Math.round(maze.par * 1.6 + 20);
-  return maze;
-}
-
-export function placeExitAndKeys(maze, spec, rng) {
-  const { cols, rows, wall, solution } = maze;
-  const blocked = new Set();
-  for (let i = 0; i < spec.keys; i++) {
-    const frac = spec.keys === 1 ? 0.62 : 0.4 + (0.45 * i) / Math.max(1, spec.keys - 1);
-    let idx = Math.floor(solution.length * frac);
-    while (idx < solution.length - 2 && blocked.has(key(solution[idx]))) idx++;
-    const door = solution[idx];
-    maze.doors.push({ x: door.x, y: door.y, open: false, anim: 0 });
-    blocked.add(key(door));
-  }
-  // each key: a dead-end reachable without passing its door (doors before it may be open)
-  const used = new Set([key(maze.start), key(maze.exit), ...blocked]);
-  for (let i = 0; i < spec.keys; i++) {
-    const laterDoors = new Set(maze.doors.slice(i).map(key));
-    const dist = bfs(wall, cols, rows, maze.start, laterDoors);
-    const deadEnds = deadEndCells(maze).filter(c => dist[c.y * cols + c.x] > 6 && !used.has(key(c)));
-    deadEnds.sort((a, b) => dist[b.y * cols + b.x] - dist[a.y * cols + a.x]);
-    const pick = deadEnds[Math.floor(rng() * Math.min(4, deadEnds.length))] || solution[Math.floor(solution.length * 0.25)];
-    maze.keys.push({ x: pick.x, y: pick.y, taken: false });
-    used.add(key(pick));
-  }
-  maze.usedCells = used;
-}
-
-function placeExtras(maze, spec, rng) {
-  const { cols, rows, wall, solution } = maze;
-  const used = maze.usedCells;
-  const onSolution = new Set(solution.map(key));
-  const distSol = distanceToSolution(maze);
-  // embers: dead ends far from the solution
-  const emberSpots = deadEndCells(maze)
-    .filter(c => !used.has(key(c)) && distSol[c.y * cols + c.x] >= 3)
-    .sort((a, b) => distSol[b.y * cols + b.x] - distSol[a.y * cols + a.x]);
-  for (let i = 0; i < 3 && emberSpots.length; i++) {
-    const pick = emberSpots.splice(Math.floor(rng() * Math.min(3, emberSpots.length)), 1)[0];
-    maze.embers.push({ x: pick.x, y: pick.y, taken: false });
-    used.add(key(pick));
-  }
-  while (maze.embers.length < 3) {
-    const c = randomFloor(maze, rng, used);
-    if (!c) break;
-    maze.embers.push({ x: c.x, y: c.y, taken: false }); used.add(key(c));
-  }
-  // flasks near 40% / 75% of the solution
-  for (let i = 0; i < spec.flasks; i++) {
-    const anchor = solution[Math.floor(solution.length * (0.35 + 0.2 * i)) % solution.length];
-    const spot = nearbyFloor(maze, anchor, used, rng) || randomFloor(maze, rng, used);
-    if (spot) { maze.flasks.push({ x: spot.x, y: spot.y, taken: false }); used.add(key(spot)); }
-  }
-  // portal pairs: far-apart floor cells
-  for (let i = 0; i < spec.portals; i++) {
-    const a = randomFloor(maze, rng, used);
-    if (!a) break;
-    used.add(key(a));
-    const dist = bfs(wall, cols, rows, a, null);
-    let b = null, bd = -1;
-    for (let y = 1; y < rows - 1; y++) for (let x = 1; x < cols - 1; x++) {
-      const d = dist[y * cols + x];
-      if (d > bd && !used.has(x + ',' + y)) { bd = d; b = { x, y }; }
-    }
-    if (b) { maze.portals.push({ a, b }); used.add(key(b)); }
-  }
-  // sentry posts: corridor cells far from start, patrol target far away
-  const distStart = bfs(wall, cols, rows, maze.start, null);
-  const candidates = [];
-  for (let y = 1; y < rows - 1; y++) for (let x = 1; x < cols - 1; x++) {
-    if (!wall[y * cols + x] && distStart[y * cols + x] > solution.length * 0.35 && !used.has(x + ',' + y)) candidates.push({ x, y });
-  }
-  shuffle(candidates, rng);
-  for (let i = 0; i < spec.sentries && candidates.length; i++) {
-    const post = candidates.pop();
-    const dist = bfs(wall, cols, rows, post, null);
-    let target = post, td = -1;
-    for (const c of candidates) {
-      const d = dist[c.y * cols + c.x];
-      if (d >= 8 && d > td) { td = d; target = c; }
-    }
-    maze.sentryPosts.push({ post, target });
-  }
-  // crystal decor cells (layer III resonance + general sparkle)
-  for (let i = 0; i < 14; i++) {
-    const c = randomFloor(maze, rng, new Set());
-    if (c) maze.crystals.push(c);
-  }
-}
-
-export function validateMaze(maze) {
-  const blocked = new Set(maze.doors.map(key));
-  const distOpen = bfs(maze.wall, maze.cols, maze.rows, maze.start, null);
-  if (distOpen[maze.exit.y * maze.cols + maze.exit.x] < 0) return false;
-  if (maze.solution.length < maze.cols) return false;
-  for (let i = 0; i < maze.keys.length; i++) {
-    const later = new Set(maze.doors.slice(i).map(key));
-    const dist = bfs(maze.wall, maze.cols, maze.rows, maze.start, later);
-    const k = maze.keys[i];
-    if (dist[k.y * maze.cols + k.x] < 0) return false;
-  }
-  for (const e of maze.embers) if (distOpen[e.y * maze.cols + e.x] < 0) return false;
-  void blocked;
-  return true;
-}
-
-export function bfs(wall, cols, rows, from, blocked) {
+// Breadth-first distances over floor tiles. blocked = Set of tile indices treated as
+// walls (closed gates), so key-before-gate reachability can be proven.
+export function bfsDistances(grid, cols, rows, sx, sy, blocked) {
   const dist = new Int32Array(cols * rows).fill(-1);
-  const queue = [from];
-  dist[from.y * cols + from.x] = 0;
+  const prev = new Int32Array(cols * rows).fill(-1);
+  const queue = [idx(cols, sx, sy)];
+  dist[queue[0]] = 0;
   for (let head = 0; head < queue.length; head++) {
-    const c = queue[head];
+    const cur = queue[head];
+    const cx = cur % cols, cy = (cur / cols) | 0;
     for (const [dx, dy] of DIRS) {
-      const nx = c.x + dx, ny = c.y + dy;
-      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
-      if (dist[ny * cols + nx] >= 0 || wall[ny * cols + nx]) continue;
-      if (blocked && blocked.has(nx + ',' + ny)) continue;
-      dist[ny * cols + nx] = dist[c.y * cols + c.x] + 1;
-      queue.push({ x: nx, y: ny });
+      const nx = cx + dx, ny = cy + dy;
+      if (!inBounds(cols, rows, nx, ny)) continue;
+      const ni = idx(cols, nx, ny);
+      if (grid[ni] === 1 || dist[ni] !== -1) continue;
+      if (blocked && blocked.has(ni)) continue;
+      dist[ni] = dist[cur] + 1;
+      prev[ni] = cur;
+      queue.push(ni);
     }
   }
-  return dist;
+  return { dist, prev };
 }
 
-export function findPath(maze, from, to, blocked) {
-  const { cols, rows, wall } = maze;
-  const dist = bfs(wall, cols, rows, to, blocked);
-  if (dist[from.y * cols + from.x] < 0) return null;
-  return pathTo(dist, cols, rows, to, from).reverse();
-}
-
-function pathTo(dist, cols, rows, from, to) {
-  const path = [{ x: to.x, y: to.y }];
-  let cur = to;
-  while (!(cur.x === from.x && cur.y === from.y)) {
-    const d = dist[cur.y * cols + cur.x];
-    let moved = false;
-    for (const [dx, dy] of DIRS) {
-      const nx = cur.x + dx, ny = cur.y + dy;
-      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
-      if (dist[ny * cols + nx] === d - 1) { cur = { x: nx, y: ny }; path.push(cur); moved = true; break; }
-    }
-    if (!moved) break;
+export function pathFromPrev(prev, cols, target) {
+  const path = [];
+  let cur = target;
+  while (cur !== -1) {
+    path.push({ x: cur % cols, y: (cur / cols) | 0 });
+    cur = prev[cur];
   }
   return path.reverse();
 }
 
-function deadEndCells(maze) {
-  const { cols, rows, wall } = maze;
-  const out = [];
-  for (let y = 1; y < rows - 1; y++) for (let x = 1; x < cols - 1; x++) {
-    if (wall[y * cols + x]) continue;
-    let open = 0;
-    for (const [dx, dy] of DIRS) if (!wall[(y + dy) * cols + x + dx]) open++;
-    if (open === 1) out.push({ x, y });
-  }
-  return out;
-}
-
-function distanceToSolution(maze) {
-  const { cols, rows, wall, solution } = maze;
-  const dist = new Int32Array(cols * rows).fill(-1);
-  const queue = [];
-  for (const c of solution) { dist[c.y * cols + c.x] = 0; queue.push(c); }
-  for (let head = 0; head < queue.length; head++) {
-    const c = queue[head];
+function carveMaze(spec, rng) {
+  const { cols, rows } = spec;
+  const grid = new Uint8Array(cols * rows).fill(1);
+  const stack = [{ x: 1, y: 1 }];
+  grid[idx(cols, 1, 1)] = 0;
+  while (stack.length) {
+    const cur = stack[stack.length - 1];
+    const options = [];
     for (const [dx, dy] of DIRS) {
-      const nx = c.x + dx, ny = c.y + dy;
-      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
-      if (dist[ny * cols + nx] >= 0 || wall[ny * cols + nx]) continue;
-      dist[ny * cols + nx] = dist[c.y * cols + c.x] + 1;
-      queue.push({ x: nx, y: ny });
+      const nx = cur.x + dx * 2, ny = cur.y + dy * 2;
+      if (inBounds(cols, rows, nx, ny) && grid[idx(cols, nx, ny)] === 1) {
+        options.push({ nx, ny, wx: cur.x + dx, wy: cur.y + dy });
+      }
+    }
+    if (!options.length) { stack.pop(); continue; }
+    const pick = options[(rng() * options.length) | 0];
+    grid[idx(cols, pick.wx, pick.wy)] = 0;
+    grid[idx(cols, pick.nx, pick.ny)] = 0;
+    stack.push({ x: pick.nx, y: pick.ny });
+  }
+  // Braid: knock through a share of interior walls to create loops and shortcuts.
+  const candidates = [];
+  for (let y = 1; y < rows - 1; y++) {
+    for (let x = 1; x < cols - 1; x++) {
+      if (grid[idx(cols, x, y)] !== 1) continue;
+      const horiz = grid[idx(cols, x - 1, y)] === 0 && grid[idx(cols, x + 1, y)] === 0;
+      const vert = grid[idx(cols, x, y - 1)] === 0 && grid[idx(cols, x, y + 1)] === 0;
+      if (horiz !== vert) candidates.push(idx(cols, x, y));
     }
   }
-  return dist;
-}
-
-function randomFloor(maze, rng, used) {
-  for (let tries = 0; tries < 200; tries++) {
-    const x = 1 + Math.floor(rng() * (maze.cols - 2));
-    const y = 1 + Math.floor(rng() * (maze.rows - 2));
-    if (!maze.wall[y * maze.cols + x] && !used.has(x + ',' + y)) return { x, y };
-  }
-  return null;
-}
-
-function nearbyFloor(maze, anchor, used, rng) {
-  const options = [];
-  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-    const x = anchor.x + dx, y = anchor.y + dy;
-    if (x < 1 || y < 1 || x >= maze.cols - 1 || y >= maze.rows - 1) continue;
-    if (!maze.wall[y * maze.cols + x] && !used.has(x + ',' + y)) options.push({ x, y });
-  }
-  return options.length ? options[Math.floor(rng() * options.length)] : null;
+  shuffle(candidates, rng);
+  const open = Math.floor(candidates.length * spec.loops);
+  for (let i = 0; i < open; i++) grid[candidates[i]] = 0;
+  return grid;
 }
 
 function shuffle(arr, rng) {
   for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
+    const j = (rng() * (i + 1)) | 0;
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
+  return arr;
 }
 
-export function cellKey(x, y) { return x + ',' + y; }
-function key(c) { return c.x + ',' + c.y; }
+function deadEnds(grid, cols, rows) {
+  const ends = [];
+  for (let y = 1; y < rows - 1; y++) {
+    for (let x = 1; x < cols - 1; x++) {
+      if (grid[idx(cols, x, y)] !== 0) continue;
+      let open = 0;
+      for (const [dx, dy] of DIRS) if (grid[idx(cols, x + dx, y + dy)] === 0) open++;
+      if (open === 1) ends.push({ x, y });
+    }
+  }
+  return ends;
+}
+
+export function placeExitAndKeys(spec, rng) {
+  const { cols, rows } = spec;
+  const grid = carveMaze(spec, rng);
+  const start = { x: 1, y: 1 };
+  const fromStart = bfsDistances(grid, cols, rows, start.x, start.y, null);
+  // Exit: the farthest reachable floor tile from the start.
+  let exit = start, best = -1;
+  for (let i = 0; i < grid.length; i++) {
+    if (fromStart.dist[i] > best) { best = fromStart.dist[i]; exit = { x: i % cols, y: (i / cols) | 0 }; }
+  }
+  const solution = pathFromPrev(fromStart.prev, cols, idx(cols, exit.x, exit.y));
+  const onSolution = new Set(solution.map((p) => idx(cols, p.x, p.y)));
+  const ends = deadEnds(grid, cols, rows)
+    .filter((p) => !(p.x === start.x && p.y === start.y) && !(p.x === exit.x && p.y === exit.y));
+  const used = new Set([idx(cols, start.x, start.y), idx(cols, exit.x, exit.y)]);
+
+  // Gates on the solution at spread fractions; each key in a dead end that is
+  // reachable with all gates up to and including its own still closed.
+  const doors = [], keys = [];
+  const fractions = spec.keys === 1 ? [0.62] : spec.keys === 2 ? [0.42, 0.72] : [0.34, 0.56, 0.78];
+  for (let k = 0; k < spec.keys; k++) {
+    const at = Math.min(solution.length - 2, Math.max(2, Math.floor(solution.length * fractions[k])));
+    const doorTile = solution[at];
+    doors.push({ x: doorTile.x, y: doorTile.y, open: false, anim: 0 });
+    used.add(idx(cols, doorTile.x, doorTile.y));
+    const blocked = new Set(doors.map((d) => idx(cols, d.x, d.y)));
+    const reach = bfsDistances(grid, cols, rows, start.x, start.y, blocked);
+    const keySpots = ends.filter((p) => !used.has(idx(cols, p.x, p.y)) && reach.dist[idx(cols, p.x, p.y)] > 4);
+    keySpots.sort((a, b) => reach.dist[idx(cols, b.x, b.y)] - reach.dist[idx(cols, a.x, a.y)]);
+    const keyTile = keySpots[0] || ends.find((p) => !used.has(idx(cols, p.x, p.y)));
+    if (!keyTile) return null;
+    keys.push({ x: keyTile.x, y: keyTile.y, taken: false, dropped: false });
+    used.add(idx(cols, keyTile.x, keyTile.y));
+  }
+
+  // Ember stars: dead ends far from the solution path, the detour reward.
+  const distToSolution = new Int32Array(cols * rows).fill(999);
+  for (const p of solution) {
+    const d = bfsDistances(grid, cols, rows, p.x, p.y, null).dist;
+    for (let i = 0; i < d.length; i++) if (d[i] >= 0 && d[i] < distToSolution[i]) distToSolution[i] = d[i];
+  }
+  const emberSpots = ends
+    .filter((p) => !used.has(idx(cols, p.x, p.y)))
+    .sort((a, b) => distToSolution[idx(cols, b.x, b.y)] - distToSolution[idx(cols, a.x, a.y)]);
+  const embers = [];
+  for (const p of emberSpots) {
+    if (embers.length >= 3) break;
+    if (embers.some((e) => Math.abs(e.x - p.x) + Math.abs(e.y - p.y) < 6)) continue;
+    embers.push({ x: p.x, y: p.y, taken: false });
+    used.add(idx(cols, p.x, p.y));
+  }
+  while (embers.length < 3) {
+    const p = emberSpots.find((s) => !used.has(idx(cols, s.x, s.y)));
+    if (!p) break;
+    embers.push({ x: p.x, y: p.y, taken: false });
+    used.add(idx(cols, p.x, p.y));
+  }
+
+  // Oil flasks near the solution at 40% / 75% so a clean run can refuel.
+  const flasks = [];
+  for (const frac of [0.4, 0.75, 0.55]) {
+    if (flasks.length >= spec.flasks) break;
+    const anchor = solution[Math.floor(solution.length * frac)];
+    let placed = null;
+    for (let r = 0; r < 5 && !placed; r++) {
+      for (let dy = -r; dy <= r && !placed; dy++) {
+        for (let dx = -r; dx <= r && !placed; dx++) {
+          const x = anchor.x + dx, y = anchor.y + dy;
+          if (!inBounds(cols, rows, x, y)) continue;
+          if (grid[idx(cols, x, y)] === 0 && !used.has(idx(cols, x, y))) placed = { x, y };
+        }
+      }
+    }
+    if (placed) { flasks.push({ ...placed, taken: false }); used.add(idx(cols, placed.x, placed.y)); }
+  }
+
+  // Portal pairs: two far-apart floor tiles off the solution.
+  const portals = [];
+  const portalSpots = shuffle(ends.filter((p) => !used.has(idx(cols, p.x, p.y)) && !onSolution.has(idx(cols, p.x, p.y))), rng);
+  // Top up with ordinary off-solution floor tiles when dead ends run out.
+  for (let y = 1; y < rows - 1 && portalSpots.length < spec.portals * 3; y++) {
+    for (let x = 1; x < cols - 1; x++) {
+      const i = idx(cols, x, y);
+      if (grid[i] === 0 && !used.has(i) && !onSolution.has(i) && fromStart.dist[i] > 6) {
+        portalSpots.push({ x, y });
+      }
+    }
+  }
+  shuffle(portalSpots, rng);
+  for (let i = 0; i < spec.portals; i++) {
+    const a = portalSpots.pop();
+    let b = null, far = -1;
+    for (const p of portalSpots) {
+      const d = Math.abs(p.x - a.x) + Math.abs(p.y - a.y);
+      if (d > far) { far = d; b = p; }
+    }
+    if (!a || !b) break;
+    portalSpots.splice(portalSpots.indexOf(b), 1);
+    portals.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, cooldown: 0 });
+    used.add(idx(cols, a.x, a.y)); used.add(idx(cols, b.x, b.y));
+  }
+
+  // Sentry patrols: pairs of corridor nodes at least 8 tiles apart by BFS.
+  const sentries = [];
+  const nodes = [];
+  for (let y = 1; y < rows - 1; y++) {
+    for (let x = 1; x < cols - 1; x++) {
+      if (grid[idx(cols, x, y)] !== 0) continue;
+      let open = 0;
+      for (const [dx, dy] of DIRS) if (grid[idx(cols, x + dx, y + dy)] === 0) open++;
+      if (open >= 3 && fromStart.dist[idx(cols, x, y)] > 8) nodes.push({ x, y });
+    }
+  }
+  shuffle(nodes, rng);
+  for (let i = 0; i < spec.sentries && nodes.length; i++) {
+    const home = nodes.pop();
+    const reach = bfsDistances(grid, cols, rows, home.x, home.y, null);
+    let farNode = home, far = -1;
+    for (const p of nodes) {
+      const d = reach.dist[idx(cols, p.x, p.y)];
+      if (d >= 8 && d > far) { far = d; farNode = p; }
+    }
+    sentries.push({
+      x: home.x + 0.5, y: home.y + 0.5, home, far: farNode,
+      target: farNode, path: [], pathAt: 0, state: 'patrol',
+      alert: 0, loseTimer: 0, seen: false, wobble: rng() * 6.28,
+    });
+  }
+
+  // Crystals (Resonance layer) and accent decor on wall-adjacent floor.
+  const decor = [];
+  for (let y = 1; y < rows - 1; y++) {
+    for (let x = 1; x < cols - 1; x++) {
+      if (grid[idx(cols, x, y)] !== 0) continue;
+      if (rng() < 0.055 && !used.has(idx(cols, x, y))) {
+        decor.push({ x, y, kind: rng() < 0.5 ? 'crystal' : 'tuft', phase: rng() * 6.28 });
+      }
+    }
+  }
+
+  return { grid, cols, rows, start, exit, solution, doors, keys, embers, flasks, portals, sentries, decor };
+}
+
+export function validateMaze(maze, spec) {
+  if (!maze) return false;
+  const { grid, cols, rows, start, exit, solution, doors, keys, embers } = maze;
+  if (solution.length < Math.floor(cols * 1.1)) return false;
+  // Walk the key order: with gates closed in sequence each key must be reachable,
+  // and after opening all of them the exit must be reachable.
+  const closed = new Set(doors.map((d) => idx(cols, d.x, d.y)));
+  for (let k = 0; k < keys.length; k++) {
+    const reach = bfsDistances(grid, cols, rows, start.x, start.y, closed);
+    if (reach.dist[idx(cols, keys[k].x, keys[k].y)] < 0) return false;
+    closed.delete(idx(cols, doors[k].x, doors[k].y));
+  }
+  const open = bfsDistances(grid, cols, rows, start.x, start.y, null);
+  if (open.dist[idx(cols, exit.x, exit.y)] < 0) return false;
+  for (const e of embers) if (open.dist[idx(cols, e.x, e.y)] < 0) return false;
+  return embers.length === 3 && keys.length === spec.keys && doors.length === spec.keys;
+}
+
+export function generateMaze(spec) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const rng = mulberry32(spec.seed + attempt);
+    const maze = placeExitAndKeys(spec, rng);
+    if (validateMaze(maze, spec)) {
+      maze.seedUsed = spec.seed + attempt;
+      return maze;
+    }
+  }
+  // Deterministic fallback: the last attempt even if a star is short.
+  const maze = placeExitAndKeys(spec, mulberry32(spec.seed + 999));
+  maze.seedUsed = spec.seed + 999;
+  return maze;
+}

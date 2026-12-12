@@ -1,277 +1,344 @@
-// render.js — whole-maze adaptive rendering, fog of war, lantern light, particles.
-import { drawEmberSprite, drawSentry, drawExitGate, drawKey, drawStoneDoor, drawEmberStar, drawOilFlask, drawPortalRing } from './sprites.js';
+// render.js — whole-maze adaptive rendering: stone, fog of war and lantern light.
+// The full depth always fits the 896x704 viewport (no camera), tile size clamps to
+// 21..48px. Fog has three bands: full lantern light, dimmed explored memory, and
+// black unexplored — with the exit beacon and ember glows shining faintly through.
+
+import { idx } from './maze-gen.js';
+import {
+  drawCrystal, drawEmberSprite, drawEmberStar, drawExitGate, drawGoldKey,
+  drawOilFlask, drawPortalRing, drawSentry, drawStoneGate,
+} from './sprites.js';
 
 export const VIEW = { x: 0, y: 64, w: 896, h: 704 };
 
-export function fitTileSize(maze) {
-  return Math.max(21, Math.min(48, Math.floor(Math.min(VIEW.w / maze.cols, VIEW.h / maze.rows))));
+export function fitTileSize(cols, rows) {
+  return Math.max(21, Math.min(48, Math.floor(Math.min(VIEW.w / cols, VIEW.h / rows))));
 }
 
 export function mazeOrigin(game) {
-  const tile = game.tile;
+  const tile = fitTileSize(game.maze.cols, game.maze.rows);
   return {
-    x: VIEW.x + (VIEW.w - tile * game.maze.cols) / 2,
-    y: VIEW.y + (VIEW.h - tile * game.maze.rows) / 2,
+    tile,
+    ox: VIEW.x + (VIEW.w - tile * game.maze.cols) / 2,
+    oy: VIEW.y + (VIEW.h - tile * game.maze.rows) / 2,
   };
 }
 
-export function cellToScreen(game, cx, cy) {
-  const origin = mazeOrigin(game);
-  return { x: origin.x + cx * game.tile, y: origin.y + cy * game.tile };
-}
-
-export function drawMaze(ctx, game) {
-  const { maze, theme, tile } = game;
-  const origin = mazeOrigin(game);
-  ctx.fillStyle = theme.fog;
-  ctx.fillRect(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
-  for (let cy = 0; cy < maze.rows; cy++) {
-    for (let cx = 0; cx < maze.cols; cx++) {
-      if (!game.explored[cy * maze.cols + cx]) continue;
-      const px = origin.x + cx * tile;
-      const py = origin.y + cy * tile;
-      if (maze.wall[cy * maze.cols + cx]) drawWallCell(ctx, game, cx, cy, px, py);
-      else drawFloorCell(ctx, game, cx, cy, px, py);
-    }
+export function lightRadii(game) {
+  const theme = game.theme;
+  let full = 4.2 + theme.lightBonus;
+  let dark = 8.0 + theme.lightBonus;
+  if (game.modifiers.darkness) { full *= 0.55; dark *= 0.65; }
+  if (game.mode !== 'trial' && game.oil < 10 && game.screen === 'play') {
+    full = Math.min(full, 3.0);
+    dark = Math.min(dark, 5.5);
   }
-  drawPathBand(ctx, game, origin);
-  drawEntities(ctx, game, origin);
-  drawFogAndLight(ctx, game, origin);
-  drawParticles(ctx, game, origin);
-}
-
-function drawWallCell(ctx, game, cx, cy, px, py) {
-  const { maze, theme, tile } = game;
-  const belowOpen = cy + 1 < maze.rows && !maze.wall[(cy + 1) * maze.cols + cx];
-  ctx.fillStyle = theme.wall;
-  ctx.fillRect(px, py, tile, tile);
-  ctx.fillStyle = theme.wallTop;
-  const topH = belowOpen ? tile * 0.68 : tile;
-  ctx.fillRect(px, py, tile, topH);
-  if (belowOpen) {
-    ctx.fillStyle = theme.edge;
-    ctx.fillRect(px, py + topH - Math.max(2, tile * 0.07), tile, Math.max(2, tile * 0.07));
-  }
-  // brick seams, large shapes only
-  ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-  ctx.lineWidth = Math.max(1, tile * 0.04);
-  ctx.beginPath();
-  ctx.moveTo(px, py + tile * 0.34); ctx.lineTo(px + tile, py + tile * 0.34);
-  if ((cx + cy) % 2 === 0) { ctx.moveTo(px + tile * 0.5, py); ctx.lineTo(px + tile * 0.5, py + tile * 0.34); }
-  ctx.stroke();
-  // accent growth on some walls
-  if ((cx * 31 + cy * 17) % 11 === 0) {
-    ctx.fillStyle = theme.accent;
-    ctx.globalAlpha = 0.8;
-    ctx.beginPath();
-    ctx.arc(px + tile * 0.3, py + tile * 0.25, tile * 0.1, 0, Math.PI * 2);
-    ctx.arc(px + tile * 0.48, py + tile * 0.18, tile * 0.07, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-}
-
-function drawFloorCell(ctx, game, cx, cy, px, py) {
-  const { theme, tile } = game;
-  ctx.fillStyle = (cx + cy) % 2 === 0 ? theme.floorA : theme.floorB;
-  ctx.fillRect(px, py, tile, tile);
-  if ((cx * 13 + cy * 29) % 17 === 0) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-    ctx.lineWidth = Math.max(1, tile * 0.04);
-    ctx.beginPath();
-    ctx.moveTo(px + tile * 0.2, py + tile * 0.7);
-    ctx.lineTo(px + tile * 0.5, py + tile * 0.45);
-    ctx.lineTo(px + tile * 0.8, py + tile * 0.65);
-    ctx.stroke();
-  }
-}
-
-function drawPathBand(ctx, game, origin) {
-  const p = game.player;
-  if (!p.path || !p.path.length) return;
-  const tile = game.tile;
-  ctx.save();
-  ctx.strokeStyle = 'rgba(255,240,200,0.85)';
-  ctx.lineWidth = Math.max(2.5, tile * 0.11);
-  ctx.setLineDash([tile * 0.3, tile * 0.22]);
-  ctx.lineDashOffset = -game.time * 40;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(origin.x + p.x * tile, origin.y + p.y * tile);
-  for (const node of p.path) ctx.lineTo(origin.x + (node.x + 0.5) * tile, origin.y + (node.y + 0.5) * tile);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  if (p.waypoint) {
-    const wx = origin.x + (p.waypoint.x + 0.5) * tile;
-    const wy = origin.y + (p.waypoint.y + 0.5) * tile;
-    ctx.strokeStyle = '#FFD98A';
-    ctx.lineWidth = Math.max(2, tile * 0.08);
-    ctx.beginPath(); ctx.arc(wx, wy, tile * 0.34 + Math.sin(game.time * 6) * 2, 0, Math.PI * 2); ctx.stroke();
-  }
-  ctx.restore();
-}
-
-function drawEntities(ctx, game, origin) {
-  const { maze, tile } = game;
-  const t = game.time;
-  const center = (cx, cy) => ({ x: origin.x + (cx + 0.5) * tile, y: origin.y + (cy + 0.5) * tile });
-  for (const pair of maze.portals) {
-    for (const end of [pair.a, pair.b]) {
-      if (!game.explored[end.y * maze.cols + end.x]) continue;
-      const c = center(end.x, end.y);
-      drawPortalRing(ctx, c.x, c.y, tile, t);
-    }
-  }
-  const exitC = center(maze.exit.x, maze.exit.y);
-  drawExitGate(ctx, exitC.x, exitC.y, tile, t);
-  for (const door of maze.doors) {
-    const c = center(door.x, door.y);
-    drawStoneDoor(ctx, c.x, c.y, tile, door.anim);
-  }
-  for (const keyItem of maze.keys) {
-    if (keyItem.taken) continue;
-    const c = center(keyItem.x, keyItem.y);
-    drawKey(ctx, c.x, c.y, tile * 0.42, t);
-  }
-  for (const ember of maze.embers) {
-    if (ember.taken) continue;
-    const c = center(ember.x, ember.y);
-    drawEmberStar(ctx, c.x, c.y, tile * 0.3, t);
-  }
-  for (const flask of maze.flasks) {
-    if (flask.taken) continue;
-    const c = center(flask.x, flask.y);
-    drawOilFlask(ctx, c.x, c.y, tile * 0.36, t);
-  }
-  for (const sentry of game.sentries) {
-    const cx = Math.floor(sentry.x), cy = Math.floor(sentry.y);
-    if (!game.explored[cy * maze.cols + cx] && !sentry.alerted) continue;
-    drawSentry(ctx, origin.x + sentry.x * tile, origin.y + sentry.y * tile, tile * 0.42, t, sentry.alerted);
-  }
-  const p = game.player;
-  if (p.invincible <= 0 || Math.floor(t * 14) % 2 === 0) {
-    drawEmberSprite(ctx, origin.x + p.x * tile, origin.y + p.y * tile, tile * 0.44, t,
-      { squash: p.squash, face: p.face });
-  }
-}
-
-export function lightRadius(game) {
-  let full = 4.2 + game.theme.lightBonus;
-  let dark = 8.0 + game.theme.lightBonus;
-  if (game.mode !== 'trial' && game.oil < 10) { full = 3.0; dark = 5.5; }
-  if (game.modifiers && game.modifiers.darkness) { full *= 0.55; dark *= 0.6; }
-  if (game.layer === 2) {
-    const p = game.player;
-    for (const crystal of game.maze.crystals) {
-      if (Math.hypot(crystal.x + 0.5 - p.x, crystal.y + 0.5 - p.y) <= 2.5) { full += 1.5; dark += 1.5; break; }
+  // Resonance: crystals near the player widen the light.
+  if (theme.crystalLight > 0) {
+    for (const deco of game.maze.decor) {
+      if (deco.kind !== 'crystal') continue;
+      if (Math.hypot(deco.x + 0.5 - game.player.x, deco.y + 0.5 - game.player.y) <= 2) {
+        full += theme.crystalLight;
+        dark += theme.crystalLight;
+        break;
+      }
     }
   }
   return { full, dark };
 }
 
-export function drawFogAndLight(ctx, game, origin) {
-  const { maze, theme, tile } = game;
-  const p = game.player;
-  const { full, dark } = lightRadius(game);
-  // memory dimming: explored but unlit cells sit at reduced brightness
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
-  ctx.clip();
-  for (let cy = 0; cy < maze.rows; cy++) {
-    for (let cx = 0; cx < maze.cols; cx++) {
-      const idx = cy * maze.cols + cx;
-      const px = origin.x + cx * tile;
-      const py = origin.y + cy * tile;
-      if (!game.explored[idx]) {
-        // exit beacon glows faintly through fog within 9 cells
-        const dExit = Math.hypot(cx - maze.exit.x, cy - maze.exit.y);
-        if (cx === maze.exit.x && cy === maze.exit.y) continue;
-        ctx.fillStyle = theme.fog;
-        ctx.fillRect(px, py, tile + 1, tile + 1);
-        if (dExit < 9) {
-          ctx.fillStyle = 'rgba(127,231,255,' + (0.3 * (1 - dExit / 9)) + ')';
-          ctx.fillRect(px, py, tile + 1, tile + 1);
-        }
-        continue;
-      }
-      const dist = Math.hypot(cx + 0.5 - p.x, cy + 0.5 - p.y);
-      if (dist > full) {
-        const alpha = dist >= dark ? 0.48 : 0.48 * (dist - full) / (dark - full);
-        ctx.fillStyle = 'rgba(4,6,10,' + alpha.toFixed(3) + ')';
-        ctx.fillRect(px, py, tile + 1, tile + 1);
+// Mark tiles inside the dark radius as explored; returns how many were new.
+export function revealExplored(game) {
+  const { cols, rows } = game.maze;
+  const { dark } = lightRadii(game);
+  const px = game.player.x, py = game.player.y;
+  let fresh = 0;
+  const x0 = Math.max(0, Math.floor(px - dark)), x1 = Math.min(cols - 1, Math.ceil(px + dark));
+  const y0 = Math.max(0, Math.floor(py - dark)), y1 = Math.min(rows - 1, Math.ceil(py + dark));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (Math.hypot(x + 0.5 - px, y + 0.5 - py) <= dark && !game.explored[idx(cols, x, y)]) {
+        game.explored[idx(cols, x, y)] = 1;
+        fresh++;
       }
     }
   }
-  // warm lantern wash
-  const px = origin.x + p.x * tile;
-  const py = origin.y + p.y * tile;
-  const wash = ctx.createRadialGradient(px, py, tile * 0.5, px, py, tile * full);
-  wash.addColorStop(0, 'rgba(255,200,110,0.20)');
-  wash.addColorStop(1, 'rgba(255,200,110,0)');
-  ctx.fillStyle = wash;
-  ctx.fillRect(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
-  if (game.mode !== 'trial' && game.oil < 10 && !game.settings.reduceFlash) {
-    const pulse = 0.12 + Math.sin(game.time * 6) * 0.07;
-    const vig = ctx.createRadialGradient(448, 416, 260, 448, 416, 640);
-    vig.addColorStop(0, 'rgba(255,40,40,0)');
-    vig.addColorStop(1, 'rgba(255,40,40,' + pulse + ')');
-    ctx.fillStyle = vig;
-    ctx.fillRect(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+  return fresh;
+}
+
+export function exploredPercent(game) {
+  let count = 0;
+  for (let i = 0; i < game.explored.length; i++) count += game.explored[i];
+  return Math.round((count / game.explored.length) * 100);
+}
+
+function drawFloorAndWalls(ctx, game, ox, oy, tile) {
+  const { cols, rows, grid } = game.maze;
+  const theme = game.theme;
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const px = ox + x * tile, py = oy + y * tile;
+      if (grid[idx(cols, x, y)] === 0) {
+        ctx.fillStyle = (x + y) % 2 === 0 ? theme.floorA : theme.floorB;
+        ctx.fillRect(px, py, tile, tile);
+      }
+    }
   }
+  // Decor: crystals and accent tufts on the floor.
+  for (const deco of game.maze.decor) {
+    const px = ox + (deco.x + 0.5) * tile, py = oy + (deco.y + 0.5) * tile;
+    if (deco.kind === 'crystal') {
+      drawCrystal(ctx, px, py, tile * 0.8, game.time + deco.phase, theme.accent);
+    } else {
+      ctx.fillStyle = theme.accent;
+      ctx.globalAlpha = 0.5;
+      for (let i = 0; i < 3; i++) {
+        const gx = px + Math.sin(deco.phase + i * 2.1) * tile * 0.22;
+        const gy = py + Math.cos(deco.phase + i * 1.7) * tile * 0.18;
+        ctx.beginPath();
+        ctx.arc(gx, gy, Math.max(1.6, tile * 0.055), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+  // Walls as raised stone blocks: face, top slab, bright top edge, two brick lines.
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      if (grid[idx(cols, x, y)] !== 1) continue;
+      const px = ox + x * tile, py = oy + y * tile;
+      const belowOpen = y + 1 < rows && grid[idx(cols, x, y + 1)] === 0;
+      ctx.fillStyle = theme.wall;
+      ctx.fillRect(px, py, tile, tile);
+      ctx.fillStyle = theme.wallTop;
+      const inset = Math.max(2, tile * 0.07);
+      ctx.fillRect(px + inset, py + inset, tile - inset * 2, tile - inset * 2 - (belowOpen ? tile * 0.16 : 0));
+      ctx.fillStyle = theme.wallEdge;
+      ctx.fillRect(px + inset, py + inset, tile - inset * 2, Math.max(2, tile * 0.07));
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = Math.max(1, tile * 0.035);
+      ctx.beginPath();
+      ctx.moveTo(px + inset, py + tile * 0.45);
+      ctx.lineTo(px + tile - inset, py + tile * 0.45);
+      ctx.moveTo(px + tile * (x % 2 === 0 ? 0.38 : 0.62), py + inset);
+      ctx.lineTo(px + tile * (x % 2 === 0 ? 0.38 : 0.62), py + tile * 0.45);
+      ctx.stroke();
+      if (belowOpen) {
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.fillRect(px, py + tile - tile * 0.16, tile, tile * 0.16);
+      }
+    }
+  }
+}
+
+// Dead-end ember stars glow faintly through fog within 5 cells, a promise of reward.
+export function glowDeadEndEmbers(ctx, game, ox, oy, tile) {
+  for (const ember of game.maze.embers) {
+    if (ember.taken) continue;
+    const dist = Math.hypot(ember.x + 0.5 - game.player.x, ember.y + 0.5 - game.player.y);
+    if (dist > 5) continue;
+    const px = ox + (ember.x + 0.5) * tile, py = oy + (ember.y + 0.5) * tile;
+    const glow = ctx.createRadialGradient(px, py, 0, px, py, tile * 1.3);
+    glow.addColorStop(0, 'rgba(255,159,46,0.35)');
+    glow.addColorStop(1, 'rgba(255,159,46,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(px, py, tile * 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawPathBand(ctx, game, ox, oy, tile) {
+  if (!game.path || !game.path.length || !game.waypoint) return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,240,210,0.9)';
+  ctx.lineWidth = Math.max(3, tile * 0.14);
+  ctx.lineCap = 'round';
+  ctx.setLineDash([tile * 0.34, tile * 0.26]);
+  ctx.lineDashOffset = -game.time * tile * 1.4;
+  ctx.beginPath();
+  ctx.moveTo(ox + game.player.x * tile, oy + game.player.y * tile);
+  for (const node of game.path) {
+    ctx.lineTo(ox + (node.x + 0.5) * tile, oy + (node.y + 0.5) * tile);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const wx = ox + (game.waypoint.x + 0.5) * tile;
+  const wy = oy + (game.waypoint.y + 0.5) * tile;
+  const pulse = 1 + Math.sin(game.time * 5) * 0.14;
+  ctx.strokeStyle = '#FFD98A';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(wx, wy, tile * 0.36 * pulse, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#FFD98A';
+  ctx.beginPath();
+  ctx.arc(wx, wy, tile * 0.09, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
-export function glowDeadEndEmbers(ctx, game, origin) {
-  // ember glows hint through fog so dead ends can be sensed before entering
-  const { maze, tile } = game;
-  const p = game.player;
-  for (const ember of maze.embers) {
-    if (ember.taken) continue;
-    const dist = Math.hypot(ember.x + 0.5 - p.x, ember.y + 0.5 - p.y);
-    if (dist > 5 || game.explored[ember.y * maze.cols + ember.x]) continue;
-    const x = origin.x + (ember.x + 0.5) * tile;
-    const y = origin.y + (ember.y + 0.5) * tile;
-    const glow = ctx.createRadialGradient(x, y, 1, x, y, tile * 0.9);
-    glow.addColorStop(0, 'rgba(255,159,46,0.4)');
-    glow.addColorStop(1, 'rgba(255,159,46,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(x, y, tile * 0.9, 0, Math.PI * 2); ctx.fill();
+export function spawnParticles(game, x, y, count, color, speed) {
+  if (game.settings.reducedMotion) count = Math.ceil(count / 3);
+  for (let i = 0; i < count; i++) {
+    if (game.particles.length >= 220) break;
+    const angle = Math.random() * Math.PI * 2;
+    const velocity = (0.4 + Math.random() * 0.6) * (speed || 2.2);
+    game.particles.push({
+      x, y,
+      vx: Math.cos(angle) * velocity,
+      vy: Math.sin(angle) * velocity - 0.8,
+      life: 0.5 + Math.random() * 0.6,
+      maxLife: 1.1,
+      size: 0.05 + Math.random() * 0.07,
+      color,
+    });
   }
 }
 
-function drawParticles(ctx, game, origin) {
-  const tile = game.tile;
-  for (const particle of game.particles) {
-    const alpha = Math.max(0, particle.life / particle.maxLife);
-    ctx.globalAlpha = alpha * (particle.ghost ? 0.4 : 0.9);
-    ctx.fillStyle = particle.color;
+function drawParticles(ctx, game, ox, oy, tile) {
+  for (const p of game.particles) {
+    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+    ctx.fillStyle = p.color;
     ctx.beginPath();
-    ctx.arc(origin.x + particle.x * tile, origin.y + particle.y * tile,
-      Math.max(1.5, particle.size * tile * alpha), 0, Math.PI * 2);
+    ctx.arc(ox + p.x * tile, oy + p.y * tile, Math.max(1.4, p.size * tile), 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
 }
 
 export function updateParticles(game, dt) {
-  for (let i = game.particles.length - 1; i >= 0; i--) {
-    const particle = game.particles[i];
-    particle.life -= dt;
-    particle.x += particle.vx * dt;
-    particle.y += particle.vy * dt;
-    particle.vy -= dt * 0.6;
-    if (particle.life <= 0) game.particles.splice(i, 1);
+  for (const p of game.particles) {
+    p.life -= dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy -= 1.6 * dt; // embers float up
+    p.vx *= 0.96;
   }
+  game.particles = game.particles.filter((p) => p.life > 0);
 }
 
-export function burst(game, x, y, color, count = 16) {
-  if (game.settings.reduceMotion) count = Math.min(count, 4);
-  for (let i = 0; i < count; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const speed = 1.5 + Math.random() * 3.2;
-    game.particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 1,
-      life: 0.5 + Math.random() * 0.4, maxLife: 0.9, size: 0.09 + Math.random() * 0.08, color });
+// The fog pass: per-tile darkness from distance and explored memory, then a soft
+// radial lantern gradient, then the exit beacon shining back through.
+export function drawFogAndLight(ctx, game, ox, oy, tile) {
+  const { cols, rows } = game.maze;
+  const { full, dark } = lightRadii(game);
+  const px = game.player.x, py = game.player.y;
+  const flicker = game.settings.reducedMotion ? 0 : Math.sin(game.time * 11) * 0.06 + Math.sin(game.time * 23) * 0.03;
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const dist = Math.hypot(x + 0.5 - px, y + 0.5 - py);
+      let alpha;
+      if (dist <= full + flicker) alpha = 0;
+      else if (dist >= dark) alpha = game.explored[idx(cols, x, y)] ? 0.60 : 0.97;
+      else {
+        const t = (dist - full) / (dark - full);
+        alpha = t * (game.explored[idx(cols, x, y)] ? 0.60 : 0.97);
+      }
+      if (alpha <= 0.01) continue;
+      ctx.fillStyle = hexWithAlpha(game.theme.fog, alpha);
+      ctx.fillRect(ox + x * tile - 0.5, oy + y * tile - 0.5, tile + 1, tile + 1);
+    }
   }
-  if (game.particles.length > 220) game.particles.splice(0, game.particles.length - 220);
+  // Warm lantern halo around the player.
+  const cx = ox + px * tile, cy = oy + py * tile;
+  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, (full + 1.2) * tile);
+  halo.addColorStop(0, 'rgba(255,190,90,0.16)');
+  halo.addColorStop(0.7, 'rgba(255,160,60,0.05)');
+  halo.addColorStop(1, 'rgba(255,160,60,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(cx - (full + 1.2) * tile, cy - (full + 1.2) * tile, (full + 1.2) * tile * 2, (full + 1.2) * tile * 2);
+  // Exit beacon: a faint cyan glow visible through fog within 9 cells.
+  const exit = game.maze.exit;
+  const exitDist = Math.hypot(exit.x + 0.5 - px, exit.y + 0.5 - py);
+  if (exitDist <= 13) {
+    const ex = ox + (exit.x + 0.5) * tile, ey = oy + (exit.y + 0.5) * tile;
+    const strength = Math.max(0.22, 1 - exitDist / 13);
+    const beacon = ctx.createRadialGradient(ex, ey, 0, ex, ey, tile * 2.6);
+    beacon.addColorStop(0, `rgba(127,231,255,${0.75 * strength})`);
+    beacon.addColorStop(0.35, `rgba(127,231,255,${0.32 * strength})`);
+    beacon.addColorStop(1, 'rgba(127,231,255,0)');
+    ctx.fillStyle = beacon;
+    ctx.beginPath();
+    ctx.arc(ex, ey, tile * 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    // Bright core so the gate itself reads through fog.
+    ctx.fillStyle = `rgba(220,250,255,${0.85 * strength})`;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, tile * 0.20, tile * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  glowDeadEndEmbers(ctx, game, ox, oy, tile);
+}
+
+function hexWithAlpha(hex, alpha) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+}
+
+export function drawMaze(ctx, game) {
+  const { tile, ox, oy } = mazeOrigin(game);
+  ctx.save();
+  if (game.shake > 0 && !game.settings.reducedMotion) {
+    const mag = game.shake * 10;
+    ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+  }
+  ctx.fillStyle = game.theme.fog;
+  ctx.fillRect(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+  drawFloorAndWalls(ctx, game, ox, oy, tile);
+  drawPathBand(ctx, game, ox, oy, tile);
+  const at = (x, y) => [ox + (x + 0.5) * tile, oy + (y + 0.5) * tile];
+  for (const portal of game.maze.portals) {
+    drawPortalRing(ctx, ...at(portal.ax, portal.ay), tile, game.time);
+    drawPortalRing(ctx, ...at(portal.bx, portal.by), tile, game.time + 1.3);
+  }
+  for (const door of game.maze.doors) {
+    drawStoneGate(ctx, ...at(door.x, door.y), tile, game.theme, door.anim, game.time);
+  }
+  drawExitGate(ctx, ...at(game.maze.exit.x, game.maze.exit.y), tile, game.time);
+  for (const flask of game.maze.flasks) {
+    if (!flask.taken) drawOilFlask(ctx, ...at(flask.x, flask.y), tile * 0.72, game.time);
+  }
+  for (const ember of game.maze.embers) {
+    if (!ember.taken) drawEmberStar(ctx, ...at(ember.x, ember.y), tile * 0.78, game.time);
+  }
+  for (const key of game.maze.keys) {
+    if (!key.taken) drawGoldKey(ctx, ...at(key.x, key.y), tile * 0.8, game.time);
+  }
+  for (const sentry of game.maze.sentries) {
+    drawSentry(ctx, ox + sentry.x * tile, oy + sentry.y * tile, tile * 0.86,
+      game.time, sentry.state === 'chase', sentry.wobble);
+  }
+  // Dash afterimages, then the sprite itself (blinking while invincible).
+  const player = game.player;
+  for (const ghost of player.trail) {
+    ctx.globalAlpha = Math.max(0, ghost.life) * 0.55;
+    drawEmberSprite(ctx, ox + ghost.x * tile, oy + ghost.y * tile, tile * 0.8,
+      game.time, ghost.face, 1, true);
+  }
+  ctx.globalAlpha = 1;
+  const blink = player.invincible > 0 && Math.floor(game.time * 14) % 2 === 0;
+  if (!blink) {
+    drawEmberSprite(ctx, ox + player.x * tile, oy + player.y * tile, tile * 0.84,
+      game.time, player.face, player.squash, player.dashTime > 0);
+  }
+  drawParticles(ctx, game, ox, oy, tile);
+  drawFogAndLight(ctx, game, ox, oy, tile);
+  // Low-oil red vignette pulse.
+  if (game.mode !== 'trial' && game.oil < 10 && game.screen === 'play' && !game.settings.reducedFlash) {
+    const pulse = 0.10 + 0.08 * Math.sin(game.time * 5);
+    const vignette = ctx.createRadialGradient(448, 416, 260, 448, 416, 640);
+    vignette.addColorStop(0, 'rgba(255,60,40,0)');
+    vignette.addColorStop(1, `rgba(255,60,40,${pulse})`);
+    ctx.fillStyle = vignette;
+    ctx.fillRect(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+  }
+  if (game.flashRed > 0 && !game.settings.reducedFlash) {
+    ctx.fillStyle = `rgba(255,60,50,${game.flashRed * 0.22})`;
+    ctx.fillRect(VIEW.x, VIEW.y, VIEW.w, VIEW.h);
+  }
+  ctx.restore();
+  return { tile, ox, oy };
 }
