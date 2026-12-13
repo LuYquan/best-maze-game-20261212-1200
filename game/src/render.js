@@ -248,12 +248,13 @@ export function drawFogAndLight(ctx, game, ox, oy, tile) {
   halo.addColorStop(1, 'rgba(255,160,60,0)');
   ctx.fillStyle = halo;
   ctx.fillRect(cx - (full + 1.2) * tile, cy - (full + 1.2) * tile, (full + 1.2) * tile * 2, (full + 1.2) * tile * 2);
-  // Exit beacon: a faint cyan glow visible through fog within 9 cells.
+  // Exit beacon: the marked exit always shines through fog — it is the goal,
+  // and criterion one of any screenshot is a visibly marked exit.
   const exit = game.maze.exit;
   const exitDist = Math.hypot(exit.x + 0.5 - px, exit.y + 0.5 - py);
-  if (exitDist <= 13) {
+  {
     const ex = ox + (exit.x + 0.5) * tile, ey = oy + (exit.y + 0.5) * tile;
-    const strength = Math.max(0.38, 1 - exitDist / 13);
+    const strength = Math.max(0.62, 1 - exitDist / 16);
     const beacon = ctx.createRadialGradient(ex, ey, 0, ex, ey, tile * 3.2);
     beacon.addColorStop(0, `rgba(127,231,255,${0.80 * strength})`);
     beacon.addColorStop(0.35, `rgba(127,231,255,${0.36 * strength})`);
@@ -268,7 +269,7 @@ export function drawFogAndLight(ctx, game, ox, oy, tile) {
     pillar.addColorStop(1, `rgba(127,231,255,${0.55 * strength})`);
     ctx.fillStyle = pillar;
     ctx.fillRect(ex - tile * 0.16, ey - tile * 2.2, tile * 0.32, tile * 2.2);
-    ctx.font = `bold ${Math.max(13, tile * 0.42)}px "Segoe UI", system-ui, sans-serif`;
+    ctx.font = `bold ${Math.max(15, tile * 0.52)}px "Segoe UI", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 4;

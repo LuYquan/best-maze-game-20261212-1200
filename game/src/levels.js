@@ -46,7 +46,7 @@ export const LEVELS = [
   { cols: 19, rows: 13, loops: 0.12, keys: 1, sentries: 0, portals: 0, flasks: 1, seed: 120303 },
   { cols: 19, rows: 15, loops: 0.12, keys: 1, sentries: 1, portals: 0, flasks: 2, seed: 120404 },
   { cols: 21, rows: 15, loops: 0.14, keys: 1, sentries: 1, portals: 0, flasks: 2, seed: 120505 },
-  { cols: 23, rows: 15, loops: 0.15, keys: 2, sentries: 2, portals: 0, flasks: 2, seed: 120606 },
+  { cols: 23, rows: 15, loops: 0.15, keys: 2, sentries: 2, portals: 1, flasks: 2, seed: 120606 },
   { cols: 23, rows: 17, loops: 0.16, keys: 1, sentries: 2, portals: 1, flasks: 2, seed: 120707 },
   { cols: 25, rows: 17, loops: 0.18, keys: 2, sentries: 2, portals: 1, flasks: 2, seed: 120808 },
   { cols: 25, rows: 19, loops: 0.20, keys: 2, sentries: 3, portals: 1, flasks: 3, seed: 120909 },

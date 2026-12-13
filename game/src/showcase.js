@@ -105,10 +105,10 @@ export function loadShowcaseState(game, kind, helpers) {
     helpers.setScreen('play');
     return;
   }
-  // Cover: depth 6 (Amberworks) mid-run — two keys, two wraiths and a stone
-  // gate on the board, dashing toward the key with a wraith alerted behind.
-  // Amber cover vs purple crystal vs ember victory keeps the four collage
-  // cells colour-distinct.
+  // Cover: depth 6 (Amberworks) mid-run — two keys, two wraiths, a stone
+  // gate and a portal pair on the board, dashing toward the key with a wraith
+  // alerted behind. Amber cover vs purple crystal vs ember victory keeps the
+  // four collage cells colour-distinct.
   helpers.startDepth(5, 'descent');
   const solution = game.maze.solution;
   // Stand on the solution near the wraith's patrol home so the alerted sentry,
